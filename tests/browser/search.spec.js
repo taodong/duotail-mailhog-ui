@@ -46,6 +46,7 @@ const test = base.extend({
       requests: [],
       failures: new Set(),
       malformed: new Set(),
+      emptyPages: new Set(),
       held: new Map(),
       hold(key) {
         const gate = { received: false, release: null };
@@ -63,7 +64,8 @@ const test = base.extend({
       backend.requests.push({ path: url.pathname, kind, query, start, limit, key });
       const selected = isSearch ? backend.items.filter(item => matches(item, kind, query)) : backend.items;
       const total = selected.length;
-      const items = start === total && total > 0 ? selected.slice(-1) : selected.slice(start, start + limit);
+      const items = backend.emptyPages.has(key) ? [] : start === total && total > 0
+        ? selected.slice(-1) : selected.slice(start, start + limit);
       const failure = backend.failures.has(key);
       const invalid = backend.malformed.has(key);
       const send = () => {
@@ -328,6 +330,88 @@ test('B12: rejects inconsistent metadata from the count request before committin
   await welcome(page);
   await expect(alert(page)).toBeHidden();
   await expect(count(page)).toHaveText('100 messages');
+});
+
+for (const failure of [false, true]) {
+  test(`B20: uses the latest match total during a pending count ${failure ? 'failure' : 'success'}`, async ({ page, backend }) => {
+    await open(page, backend);
+    await welcome(page);
+    const displayed = await ids(page);
+    for (const item of backend.items.slice(50)) item.Content.Headers.Subject = ['Other'];
+    if (failure) backend.failures.add('list:0:1');
+    const gate = backend.hold('list:0:1');
+    await button(page, 'Next').click();
+    await waitForGate(gate);
+    await expect(button(page, 'Next')).toBeDisabled();
+    await expect(button(page, 'Previous')).toBeEnabled();
+    await expect(title(page)).toHaveText('Containing “welcome” — 61 matches');
+    await expect(range(page)).toHaveText('1–25 of 61');
+    await expect(count(page)).toHaveText('100 messages');
+    expect(await ids(page)).toEqual(displayed);
+    await button(page, 'Next').dispatchEvent('click');
+    expect(searches(backend).map(request => request.start)).toEqual([0, 25]);
+    gate.release();
+    if (failure) {
+      await expect(alert(page)).toContainText('full inbox count');
+      await expect(button(page, 'Next')).toBeEnabled();
+      await expect(button(page, 'Previous')).toBeDisabled();
+      await expect(range(page)).toHaveText('1–25 of 61');
+      expect(await ids(page)).toEqual(displayed);
+    } else {
+      await expect(range(page)).toHaveText('26–50 of 50');
+      await expect(button(page, 'Next')).toBeDisabled();
+    }
+  });
+}
+
+test('B20: disables Next on a validated empty page while its inbox count is pending', async ({ page, backend }) => {
+  await open(page, backend);
+  await welcome(page);
+  backend.emptyPages.add('containing:welcome:25');
+  const gate = backend.hold('list:0:1');
+  await button(page, 'Next').click();
+  await waitForGate(gate);
+  await expect(button(page, 'Next')).toBeDisabled();
+  await expect(button(page, 'Previous')).toBeEnabled();
+  await expect(range(page)).toHaveText('1–25 of 61');
+  gate.release();
+  await expect(range(page)).toHaveText('0 of 61');
+  await expect(button(page, 'Next')).toBeDisabled();
+});
+
+test('B21: gives the correct retry action after failed search, count and Clear requests', async ({ page, backend }) => {
+  await open(page, backend);
+  await welcome(page);
+
+  await page.route('**/api/v2/search?*', route => route.abort(), { times: 1 });
+  await submit(page, 'bob@example.com', 'To');
+  await expect(alert(page)).toContainText('Enter the query and select To to try again.');
+  await expect(alert(page)).not.toContainText('Select Refresh');
+  await expect(title(page)).toHaveText('Containing “welcome” — 61 matches');
+  await button(page, 'Refresh').click();
+  await expect(alert(page)).toBeHidden();
+  expect(searches(backend).at(-1)).toMatchObject({ kind: 'containing', query: 'welcome' });
+  await button(page, 'To').click();
+  await expect(title(page)).toHaveText('To “bob@example.com” — 2 matches');
+
+  await page.route('**/api/v2/messages?start=0&limit=1', route => route.abort(), { times: 1 });
+  await submit(page, 'alice@example.com', 'From');
+  await expect(alert(page)).toContainText('full inbox count');
+  await expect(alert(page)).toContainText('Enter the query and select From to try again.');
+  await expect(alert(page)).not.toContainText('Select Refresh');
+  await expect(title(page)).toHaveText('To “bob@example.com” — 2 matches');
+  await button(page, 'From').click();
+  await expect(title(page)).toHaveText('From “alice@example.com” — 3 matches');
+
+  await page.route('**/api/v2/messages?start=0&limit=25', route => route.abort(), { times: 1 });
+  await button(page, 'Clear search').click();
+  await expect(alert(page)).toContainText('Select Clear search to try again.');
+  await expect(alert(page)).not.toContainText('Select Refresh');
+  await expect(title(page)).toHaveText('From “alice@example.com” — 3 matches');
+  await button(page, 'Clear search').click();
+  await expect(title(page)).toBeHidden();
+  await expect(range(page)).toHaveText('1–25 of 100');
+  await expect(alert(page)).toBeHidden();
 });
 
 for (const failure of [false, true]) {

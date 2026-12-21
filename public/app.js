@@ -27,7 +27,7 @@ const state = {
   lastResult: null,
   inboxTotal: null,
   requestedStart: 0,
-  navigationTotal: null,
+  navigationResult: null,
   pending: false,
   error: null,
   requestGeneration: 0,
@@ -86,7 +86,7 @@ async function loadConfig(signal) {
 async function fetchPage(search, start, limit, signal) {
   const query = new URLSearchParams(search ? { ...search, start, limit } : { start, limit });
   const operation = search ? 'search results' : 'messages';
-  const fallback = `Unable to load ${operation}. Select Refresh to try again.`;
+  const fallback = `Unable to load ${operation}.`;
   const path = search ? '/api/v2/search' : '/api/v2/messages';
   const result = await requestJson(`${path}?${query}`, fallback, signal);
 
@@ -175,9 +175,9 @@ function canGoPrevious() {
 }
 
 function canGoNext() {
-  const result = state.lastResult;
-  if (!result || !sameSearch(state.activeSearch, state.requestedSearch) ||
-      state.navigationTotal === null || state.requestedStart + state.config.pageSize >= state.navigationTotal) return false;
+  const result = state.navigationResult;
+  if (!state.lastResult || !result || !sameSearch(state.activeSearch, state.requestedSearch) ||
+      state.requestedStart + state.config.pageSize >= result.total) return false;
   if (state.requestedStart !== result.start) return true;
   return result.count > 0 && result.start + result.count < result.total;
 }
@@ -250,7 +250,7 @@ function setFeedback() {
 async function loadPage(search = null, start = 0, action = 'load') {
   const generation = ++state.requestGeneration;
   const controller = new AbortController();
-  if (!sameSearch(search, state.requestedSearch)) state.navigationTotal = null;
+  if (!sameSearch(search, state.requestedSearch)) state.navigationResult = null;
   state.requestedSearch = search;
   state.requestedStart = start;
   state.pending = true;
@@ -274,13 +274,15 @@ async function loadPage(search = null, start = 0, action = 'load') {
     while (start > 0 && start >= result.total) {
       start = result.total === 0 ? 0 : Math.floor((result.total - 1) / state.config.pageSize) * state.config.pageSize;
       state.requestedStart = start;
-      state.navigationTotal = result.total;
+      state.navigationResult = { ...state.navigationResult, total: result.total };
       renderPagination();
       result = await fetchPage(search, start, state.config.pageSize, controller.signal);
       if (generation !== state.requestGeneration) return;
     }
 
     validatePage(result, search, start, state.config.pageSize);
+    state.navigationResult = result;
+    renderPagination();
     const inboxTotal = search ? await fetchInboxTotal(controller.signal) : result.total;
     if (generation !== state.requestGeneration) return;
 
@@ -291,19 +293,24 @@ async function loadPage(search = null, start = 0, action = 'load') {
     state.activeSearch = search;
     state.lastResult = result;
     state.inboxTotal = inboxTotal;
-    state.navigationTotal = result.total;
     state.error = null;
   } catch (error) {
     if (generation !== state.requestGeneration) return;
     state.requestedSearch = state.activeSearch;
     state.requestedStart = state.lastResult?.start ?? 0;
-    state.navigationTotal = state.lastResult?.total ?? null;
+    state.navigationResult = state.lastResult;
     const operation = state.config ? 'messages' : 'configuration';
     let message = error instanceof RequestError
       ? error.message
-      : `Unable to load ${operation}. Select Refresh to try again.`;
+      : `Unable to load ${operation}.`;
     if (search) message = `${describeSearch(search)} — ${message}`;
-    if (action === 'clear') message = `Unable to clear search. ${message}`;
+    if (action === 'search') {
+      message += ` Enter the query and select ${searchLabels[search.kind]} to try again.`;
+    }
+    if (action === 'clear') {
+      message = `Unable to clear search. ${message}`;
+      if (state.activeSearch || searchInput.value) message += ' Select Clear search to try again.';
+    }
     state.error = {
       message,
       disconnected: Boolean(state.config && error.disconnected),
@@ -319,7 +326,7 @@ async function loadPage(search = null, start = 0, action = 'load') {
 
 function submitSearch(kind) {
   const query = searchInput.value;
-  if (state.config && query.trim()) loadPage({ kind, query });
+  if (state.config && query.trim()) loadPage({ kind, query }, 0, 'search');
 }
 
 searchInput.addEventListener('input', renderSearchControls);
