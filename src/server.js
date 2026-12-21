@@ -17,8 +17,9 @@ function createApp(config, { mailhogTimeoutMs } = {}) {
     });
   });
 
-  app.all('/api/v2/messages', async (request, response, next) => {
-    if (request.method !== 'GET' || request.path !== '/api/v2/messages') {
+  app.all(['/api/v2/messages', '/api/v2/search'], async (request, response, next) => {
+    const isSearch = request.path === '/api/v2/search';
+    if (request.method !== 'GET' || (!isSearch && request.path !== '/api/v2/messages')) {
       return response.sendStatus(404);
     }
 
@@ -27,8 +28,18 @@ function createApp(config, { mailhogTimeoutMs } = {}) {
     const queryStart = request.originalUrl.indexOf('?');
     const query = new URLSearchParams(queryStart === -1 ? '' : request.originalUrl.slice(queryStart + 1));
     const parameters = new URLSearchParams();
-    for (const name of ['start', 'limit']) {
+    for (const name of isSearch ? ['kind', 'query', 'start', 'limit'] : ['start', 'limit']) {
       if (query.has(name)) parameters.set(name, query.get(name));
+    }
+
+    if (isSearch && (!['containing', 'to', 'from'].includes(parameters.get('kind')) ||
+        !parameters.get('query')?.trim())) {
+      return response.status(400).json({
+        error: {
+          code: 'INVALID_SEARCH_PARAMETERS',
+          message: 'Search requires a valid kind and a nonempty query.',
+        },
+      });
     }
 
     const controller = new AbortController();
@@ -38,7 +49,8 @@ function createApp(config, { mailhogTimeoutMs } = {}) {
     response.once('close', cancel);
 
     try {
-      const result = await mailhog.listMessages(parameters, { signal: controller.signal });
+      const load = isSearch ? mailhog.searchMessages : mailhog.listMessages;
+      const result = await load(parameters, { signal: controller.signal });
       if (!controller.signal.aborted) {
         response.status(200).type('application/json').end(JSON.stringify(result));
       }

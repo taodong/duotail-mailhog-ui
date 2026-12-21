@@ -10,21 +10,21 @@ class MailhogError extends Error {
   }
 }
 
-function invalidResponse() {
-  return new MailhogError(502, 'MAILHOG_INVALID_RESPONSE', 'MailHog returned an invalid inbox response.');
+function invalidResponse(kind = 'inbox') {
+  return new MailhogError(502, 'MAILHOG_INVALID_RESPONSE', `MailHog returned an invalid ${kind} response.`);
 }
 
 function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function validateMessages(result) {
+function validateMessages(result, kind) {
   if (!isObject(result) ||
       ![result.total, result.count, result.start].every((value) => Number.isSafeInteger(value) && value >= 0) ||
       !Array.isArray(result.items) ||
       result.items.length !== result.count ||
       !result.items.every((item) => isObject(item) && typeof item.ID === 'string' && item.ID.length > 0)) {
-    throw invalidResponse();
+    throw invalidResponse(kind);
   }
 
   return result;
@@ -82,7 +82,7 @@ function createMailhogClient(config, { timeoutMs = 10000 } = {}) {
       try {
         return JSON.parse(body);
       } catch {
-        throw invalidResponse();
+        throw invalidResponse(path === '/api/v2/search' ? 'search' : 'inbox');
       }
     } catch (error) {
       if (signal?.aborted) throw signal.reason;
@@ -102,7 +102,14 @@ function createMailhogClient(config, { timeoutMs = 10000 } = {}) {
     return result;
   }
 
-  return { listMessages };
+  async function searchMessages(parameters, { signal } = {}) {
+    if (config.mailhogStorage === 'maildir') {
+      throw new MailhogError(501, 'MAILHOG_SEARCH_UNSUPPORTED', 'Search is unavailable for maildir storage.');
+    }
+    return validateMessages(await requestJson('/api/v2/search', parameters, { signal }), 'search');
+  }
+
+  return { listMessages, searchMessages };
 }
 
 module.exports = { createMailhogClient, MailhogError };
