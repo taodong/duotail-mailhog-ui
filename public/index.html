@@ -23,17 +23,25 @@
       </div>
     </header>
     <main>
-      <div class="search-area" role="search">
-        <label for="search" class="visually-hidden">Search emails</label>
-        <input id="search" type="search" placeholder="Search emails" disabled>
-        <button type="button" aria-label="Clear search" disabled>&times;</button>
-      </div>
+      <form id="search-form" class="search-area" role="search">
+        <div class="search-input-row">
+          <label for="search" class="visually-hidden">Search emails</label>
+          <input id="search" type="search" placeholder="Search emails" disabled>
+          <button type="button" id="clear-search" aria-label="Clear search" disabled>&times;</button>
+        </div>
+        <div id="search-choices" class="search-choices" hidden>
+          <button type="submit" id="search-containing" disabled>Containing</button>
+          <button type="button" id="search-to" disabled>To</button>
+          <button type="button" id="search-from" disabled>From</button>
+        </div>
+      </form>
 
       <div class="feedback">
         <p id="loading" role="status">Loading messages…</p>
         <p id="inbox-error" role="alert" hidden></p>
       </div>
 
+      <h2 id="search-result-title" role="status" hidden></h2>
       <section class="inbox" aria-label="Inbox">
         <div class="message-columns" aria-hidden="true">
           <span>From</span>

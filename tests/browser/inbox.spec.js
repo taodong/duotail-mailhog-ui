@@ -321,6 +321,8 @@ test('I11: makes each complete row keyboard focusable and retains exact IDs', as
   await expect(rows(page)).toHaveCount(2);
   await refresh(page).focus();
   await page.keyboard.press('Tab');
+  await expect(page.getByRole('searchbox', { name: 'Search emails' })).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(rows(page).first()).toBeFocused();
   await expect(rows(page).first()).toHaveAttribute('data-message-id', ids[0]);
   await expect(rows(page).first()).toHaveCSS('outline-style', 'solid');
@@ -346,7 +348,7 @@ test('I12: renders decoded HTML-like header content as text', async ({ page, bac
   expect(await page.evaluate(() => window.emailExecuted)).toBeUndefined();
 });
 
-test('I13: shows disabled provisional controls', async ({ page, backend }) => {
+test('I13: shows available inbox and search controls', async ({ page, backend }) => {
   await page.goto(backend.url);
   await expect(refresh(page)).toBeEnabled();
   for (const name of ['Delete all', 'Clear search', 'Previous']) {
@@ -355,6 +357,7 @@ test('I13: shows disabled provisional controls', async ({ page, backend }) => {
     await expect(button).toBeDisabled();
   }
   await expect(page.getByRole('button', { name: 'Next' })).toBeEnabled();
-  await expect(page.getByRole('searchbox', { name: 'Search emails' })).toBeDisabled();
+  await expect(page.getByRole('searchbox', { name: 'Search emails' })).toBeEnabled();
+  await expect(page.locator('#search-choices')).toBeHidden();
   expect(backend.requests).toEqual([{ method: 'GET', url: '/api/v2/messages?start=0&limit=25' }]);
 });

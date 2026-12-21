@@ -194,7 +194,7 @@ test('H25: preserves native MongoDB pages', async (t) => {
 test('H09: unsupported operations never reach MailHog', async (t) => {
   const { url, requests } = await setup(t);
   for (const route of [
-    '/api/v2/search', '/api/v2/jim', '/api/v2/outgoing-smtp', '/api/v1/messages',
+    '/api/v2/jim', '/api/v2/outgoing-smtp', '/api/v1/messages',
     '/api/v2/websocket', '/api/v2/messages/', '/api/V2/messages', '/api/v2/messages/extra',
     '/api/v2/%6dessages',
   ]) {
