@@ -4,11 +4,19 @@ const { test, expect } = require('@playwright/test');
 const { loadConfig } = require('../../src/config');
 const { createApp } = require('../../src/server');
 
-const config = loadConfig({});
+let config;
+let upstream;
 let server;
 let url;
 
 test.beforeAll(async () => {
+  upstream = http.createServer((request, response) => {
+    response.setHeader('Content-Type', 'application/json');
+    response.end(JSON.stringify({ total: 0, count: 0, start: 0, items: [] }));
+  });
+  upstream.listen(0, '127.0.0.1');
+  await once(upstream, 'listening');
+  config = loadConfig({ MAILHOG_URL: `http://127.0.0.1:${upstream.address().port}` });
   server = http.createServer(createApp(config));
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -16,10 +24,14 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  if (server) {
-    await new Promise((resolve, reject) => {
-      server.close((error) => error ? reject(error) : resolve());
-    });
+  for (const listener of [server, upstream]) {
+    if (listener) {
+      const closed = new Promise((resolve, reject) => {
+        listener.close((error) => error ? reject(error) : resolve());
+      });
+      listener.closeAllConnections();
+      await closed;
+    }
   }
 });
 

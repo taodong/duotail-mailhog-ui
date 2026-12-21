@@ -4,10 +4,51 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Duotail MailHog Inbox</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script type="module" src="/app.js"></script>
   </head>
   <body>
+    <header class="app-header">
+      <div class="brand">
+        <img src="/assets/duotail-logo.png" alt="" width="40" height="40">
+        <h1>Duotail MailHog Inbox</h1>
+      </div>
+      <div class="header-actions">
+        <button type="button" disabled>Delete all</button>
+        <button type="button" id="refresh" class="primary-button" disabled>Refresh</button>
+      </div>
+      <div class="inbox-status">
+        <div id="message-count" role="status">Messages: unknown</div>
+        <div id="connection-status" class="connection-status" data-state="connecting" role="status">Connecting</div>
+      </div>
+    </header>
     <main>
-      <h1>Duotail MailHog Inbox</h1>
+      <div class="search-area" role="search">
+        <label for="search" class="visually-hidden">Search emails</label>
+        <input id="search" type="search" placeholder="Search emails" disabled>
+        <button type="button" aria-label="Clear search" disabled>&times;</button>
+      </div>
+
+      <div class="feedback">
+        <p id="loading" role="status">Loading messages…</p>
+        <p id="inbox-error" role="alert" hidden></p>
+      </div>
+
+      <section class="inbox" aria-label="Inbox">
+        <div class="message-columns" aria-hidden="true">
+          <span>From</span>
+          <span>To</span>
+          <span>Subject</span>
+          <span>Time</span>
+        </div>
+        <ul id="message-list" class="message-list" aria-label="Messages" aria-busy="true"></ul>
+        <p id="empty-state" class="empty-state" role="status" hidden></p>
+      </section>
+
+      <nav class="pagination" aria-label="Inbox pagination">
+        <button type="button" disabled>Previous</button>
+        <button type="button" disabled>Next</button>
+      </nav>
     </main>
   </body>
 </html>

@@ -1,0 +1,286 @@
+:root {
+  color-scheme: light;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #202b38;
+  background: #f5f7fa;
+  --border: #d9e0e8;
+  --muted: #546373;
+  --accent: #245c95;
+  --columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1.4fr) minmax(0, 11rem);
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.app-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1rem 1.5rem;
+  background: #fff;
+  border-bottom: 1px solid var(--border);
+  padding: 1rem 1.5rem;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  min-width: 0;
+}
+
+.brand img {
+  display: block;
+  flex: none;
+  object-fit: contain;
+}
+
+h1 {
+  min-width: 0;
+  font-size: 1.25rem;
+  font-weight: 650;
+  line-height: 1.3;
+  margin: 0;
+}
+
+.header-actions,
+.pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+}
+
+button,
+input {
+  font: inherit;
+  min-height: 44px;
+  border: 1px solid #b9c5d1;
+  border-radius: .4rem;
+  padding: .5rem .85rem;
+}
+
+button {
+  min-width: 44px;
+  color: #26384a;
+  background: #fff;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+button:enabled:hover { background: #edf3f9; }
+
+.primary-button:enabled {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.primary-button:enabled:hover { background: #194a7e; }
+
+button:disabled,
+input:disabled {
+  color: #627181;
+  background: #eef1f5;
+  border-color: var(--border);
+  opacity: 1;
+  cursor: default;
+}
+
+button:focus-visible,
+input:focus-visible,
+.message-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.inbox-status {
+  min-width: 0;
+  margin-left: auto;
+  text-align: right;
+  font-size: .875rem;
+  line-height: 1.5;
+}
+
+#message-count { font-weight: 650; }
+
+.connection-status {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: .4rem;
+  color: var(--muted);
+}
+
+.connection-status::before {
+  content: "";
+  flex: none;
+  width: .5rem;
+  height: .5rem;
+  border-radius: 50%;
+  background: #7a8795;
+}
+
+.connection-status[data-state="connecting"]::before { background: #aa7900; }
+.connection-status[data-state="disconnected"]::before,
+.connection-status[data-state="error"]::before { background: #b63737; }
+
+main { padding: 1rem 1.5rem; }
+
+.search-area {
+  display: flex;
+  gap: .5rem;
+  margin-bottom: 1rem;
+}
+
+.search-area input {
+  flex: 1;
+  min-width: 0;
+}
+
+.search-area input::placeholder { color: #627181; }
+
+.feedback p {
+  margin: 0 0 .75rem;
+  padding: .75rem 1rem;
+  border-radius: .4rem;
+  background: #e9eff6;
+  color: #324d68;
+}
+
+#inbox-error {
+  background: #fff0f0;
+  color: #8d2525;
+  border: 1px solid #ebc1c1;
+}
+
+.inbox {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: .5rem;
+}
+
+.message-columns,
+.message-row {
+  display: grid;
+  grid-template-columns: var(--columns);
+  gap: 1rem;
+  align-items: start;
+  padding: .85rem 1rem;
+}
+
+.message-columns {
+  color: var(--muted);
+  background: #edf1f6;
+  border-radius: .5rem .5rem 0 0;
+  font-size: .8rem;
+  font-weight: 650;
+}
+
+.message-list {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.message-list > li { border-top: 1px solid var(--border); }
+
+.message-row {
+  min-height: 44px;
+  color: inherit;
+  line-height: 1.5;
+  text-decoration: none;
+  font-size: .9rem;
+}
+
+.message-row:focus-visible {
+  outline-offset: -2px;
+  background: #f2f6fb;
+}
+
+.message-field { min-width: 0; }
+.message-field--from { grid-column: 1; grid-row: 1; }
+.message-field--to { grid-column: 2; grid-row: 1; }
+.message-field--subject { grid-column: 3; grid-row: 1; font-weight: 550; }
+.message-field--time { grid-column: 4; grid-row: 1; color: var(--muted); }
+
+.visually-hidden,
+.field-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.empty-state {
+  margin: 0;
+  padding: 2rem 1rem;
+  text-align: center;
+  color: var(--muted);
+  border-top: 1px solid var(--border);
+}
+
+.pagination {
+  justify-content: flex-end;
+  margin-top: 1rem;
+}
+
+@media (max-width: 767px) {
+  .app-header {
+    flex-direction: column;
+    align-items: stretch;
+    padding: .875rem 1rem;
+    gap: .75rem;
+  }
+
+  .inbox-status {
+    margin-left: 0;
+    text-align: left;
+  }
+
+  .connection-status { justify-content: flex-start; }
+  main { padding: 1rem; }
+  .message-columns { display: none; }
+  .message-list > li:first-child { border-top: 0; }
+
+  .message-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: .35rem;
+    padding: .9rem;
+  }
+
+  .message-field--subject { grid-column: 1; grid-row: 1; font-size: 1rem; }
+  .message-field--time { grid-column: 1; grid-row: 2; font-size: .8rem; }
+  .message-field--from { grid-column: 1; grid-row: 3; }
+  .message-field--to { grid-column: 1; grid-row: 4; }
+
+  .message-field--from,
+  .message-field--to {
+    display: grid;
+    grid-template-columns: 2.6rem minmax(0, 1fr);
+    gap: .25rem;
+  }
+
+  .message-field--from .field-label,
+  .message-field--to .field-label {
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0;
+    overflow: visible;
+    clip-path: none;
+    white-space: normal;
+    color: var(--muted);
+    font-size: .8rem;
+    padding-top: .1rem;
+  }
+}
