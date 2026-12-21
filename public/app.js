@@ -7,12 +7,19 @@ const loading = document.getElementById('loading');
 const inboxError = document.getElementById('inbox-error');
 const messageList = document.getElementById('message-list');
 const emptyState = document.getElementById('empty-state');
+const previousButton = document.getElementById('previous-page');
+const nextButton = document.getElementById('next-page');
+const pageRange = document.getElementById('page-range');
 
 const state = {
   config: null,
   lastResult: null,
+  requestedStart: 0,
+  navigationTotal: null,
   pending: false,
   error: null,
+  requestGeneration: 0,
+  requestController: null,
 };
 
 class RequestError extends Error {
@@ -22,10 +29,10 @@ class RequestError extends Error {
   }
 }
 
-async function requestJson(url, fallbackMessage) {
+async function requestJson(url, fallbackMessage, signal) {
   let response;
   try {
-    response = await fetch(url, { cache: 'no-store' });
+    response = await fetch(url, { cache: 'no-store', signal });
   } catch {
     throw new RequestError(fallbackMessage, true);
   }
@@ -53,9 +60,9 @@ function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-async function loadConfig() {
+async function loadConfig(signal) {
   const fallback = 'Unable to load configuration. Select Refresh to try again.';
-  const config = await requestJson('/config', fallback);
+  const config = await requestJson('/config', fallback, signal);
   if (!isObject(config) || !Number.isInteger(config.pageSize) ||
       config.pageSize < 1 || config.pageSize > 250 ||
       typeof config.backendIdentifier !== 'string' || !config.backendIdentifier.trim()) {
@@ -64,10 +71,10 @@ async function loadConfig() {
   return config;
 }
 
-async function fetchInbox() {
-  const query = new URLSearchParams({ start: 0, limit: state.config.pageSize });
+async function fetchInbox(start, signal) {
+  const query = new URLSearchParams({ start, limit: state.config.pageSize });
   const fallback = 'Unable to load messages. Select Refresh to try again.';
-  const result = await requestJson(`/api/v2/messages?${query}`, fallback);
+  const result = await requestJson(`/api/v2/messages?${query}`, fallback, signal);
 
   if (!isObject(result) ||
       ![result.total, result.count, result.start].every(value => Number.isSafeInteger(value) && value >= 0) ||
@@ -120,11 +127,37 @@ function renderRows(items) {
   return rows;
 }
 
+function canGoPrevious() {
+  return Boolean(state.lastResult && state.requestedStart > 0);
+}
+
+function canGoNext() {
+  const result = state.lastResult;
+  if (!result || state.requestedStart + state.config.pageSize >= state.navigationTotal) return false;
+  if (state.requestedStart !== result.start) return true;
+  return result.count > 0 && result.start + result.count < result.total;
+}
+
+function renderPagination() {
+  previousButton.disabled = !canGoPrevious();
+  nextButton.disabled = !canGoNext();
+
+  const result = state.lastResult;
+  let range = '';
+  if (result?.total === 0) {
+    range = '0 messages';
+  } else if (result?.count === 0) {
+    range = `0 of ${result.total}`;
+  } else if (result) {
+    range = `${result.start + 1}–${result.start + result.count} of ${result.total}`;
+  }
+  if (pageRange.textContent !== range) pageRange.textContent = range;
+}
+
 function setFeedback() {
   refreshButton.disabled = state.pending;
   messageList.setAttribute('aria-busy', String(state.pending));
   loading.hidden = !state.pending;
-  loading.textContent = state.lastResult ? 'Refreshing messages…' : 'Loading messages…';
 
   inboxError.hidden = !state.error;
   inboxError.textContent = state.error?.message ?? '';
@@ -148,23 +181,54 @@ function setFeedback() {
 
   emptyState.hidden = !state.lastResult || state.lastResult.count !== 0;
   emptyState.textContent = total === 0 ? 'No messages' : 'No messages on this page';
+  renderPagination();
 }
 
-async function loadInbox() {
-  if (state.pending) return;
-
+async function loadInbox(start = 0, refreshing = false) {
+  const generation = ++state.requestGeneration;
+  const controller = new AbortController();
+  state.requestedStart = start;
   state.pending = true;
+  state.requestController?.abort();
+  state.requestController = controller;
+  loading.textContent = refreshing && state.lastResult ? 'Refreshing messages…' : 'Loading messages…';
   setFeedback();
 
   try {
-    if (!state.config) state.config = await loadConfig();
-    const result = await fetchInbox();
+    if (!state.config) {
+      const config = await loadConfig(controller.signal);
+      if (generation !== state.requestGeneration) return;
+      state.config = config;
+    }
+
+    let result = await fetchInbox(start, controller.signal);
+    if (generation !== state.requestGeneration) return;
+
+    while (start > 0 && start >= result.total) {
+      start = result.total === 0 ? 0 : Math.floor((result.total - 1) / state.config.pageSize) * state.config.pageSize;
+      state.requestedStart = start;
+      state.navigationTotal = result.total;
+      renderPagination();
+      result = await fetchInbox(start, controller.signal);
+      if (generation !== state.requestGeneration) return;
+    }
+
+    if (result.start !== start || result.count > state.config.pageSize ||
+        (result.count > 0 && result.count > result.total - result.start)) {
+      throw new RequestError('MailHog returned an invalid inbox response.');
+    }
+
     const rows = renderRows(result.items);
+    if (generation !== state.requestGeneration) return;
 
     messageList.replaceChildren(rows);
     state.lastResult = result;
+    state.navigationTotal = result.total;
     state.error = null;
   } catch (error) {
+    if (generation !== state.requestGeneration) return;
+    state.requestedStart = state.lastResult?.start ?? 0;
+    state.navigationTotal = state.lastResult?.total ?? null;
     const operation = state.config ? 'messages' : 'configuration';
     state.error = {
       message: error instanceof RequestError
@@ -173,10 +237,21 @@ async function loadInbox() {
       disconnected: Boolean(state.config && error.disconnected),
     };
   } finally {
-    state.pending = false;
-    setFeedback();
+    if (generation === state.requestGeneration) {
+      state.pending = false;
+      state.requestController = null;
+      setFeedback();
+    }
   }
 }
 
-refreshButton.addEventListener('click', loadInbox);
+refreshButton.addEventListener('click', () => {
+  if (!state.pending) loadInbox(state.lastResult?.start ?? 0, true);
+});
+previousButton.addEventListener('click', () => {
+  if (canGoPrevious()) loadInbox(Math.max(0, state.requestedStart - state.config.pageSize));
+});
+nextButton.addEventListener('click', () => {
+  if (canGoNext()) loadInbox(state.requestedStart + state.config.pageSize);
+});
 loadInbox();

@@ -349,11 +349,12 @@ test('I12: renders decoded HTML-like header content as text', async ({ page, bac
 test('I13: shows disabled provisional controls', async ({ page, backend }) => {
   await page.goto(backend.url);
   await expect(refresh(page)).toBeEnabled();
-  for (const name of ['Delete all', 'Clear search', 'Previous', 'Next']) {
+  for (const name of ['Delete all', 'Clear search', 'Previous']) {
     const button = page.getByRole('button', { name });
     await expect(button).toBeVisible();
     await expect(button).toBeDisabled();
   }
+  await expect(page.getByRole('button', { name: 'Next' })).toBeEnabled();
   await expect(page.getByRole('searchbox', { name: 'Search emails' })).toBeDisabled();
   expect(backend.requests).toEqual([{ method: 'GET', url: '/api/v2/messages?start=0&limit=25' }]);
 });

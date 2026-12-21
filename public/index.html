@@ -46,8 +46,11 @@
       </section>
 
       <nav class="pagination" aria-label="Inbox pagination">
-        <button type="button" disabled>Previous</button>
-        <button type="button" disabled>Next</button>
+        <span id="page-range" role="status"></span>
+        <div class="pagination-actions">
+          <button type="button" id="previous-page" disabled>Previous</button>
+          <button type="button" id="next-page" disabled>Next</button>
+        </div>
       </nav>
     </main>
   </body>
