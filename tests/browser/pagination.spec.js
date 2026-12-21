@@ -29,7 +29,8 @@ async function close(server) {
 
 const test = base.extend({
   pageSize: [25, { option: true }],
-  backend: async ({ pageSize }, use) => {
+  storage: ['memory', { option: true }],
+  backend: async ({ pageSize, storage }, use) => {
     const backend = {
       items: messages(61),
       requests: [],
@@ -47,7 +48,7 @@ const test = base.extend({
       const limit = Number(url.searchParams.get('limit'));
       backend.requests.push({ start, limit });
       const total = backend.items.length;
-      const items = start === total && total > 0
+      const items = storage === 'maildir' ? backend.items : start === total && total > 0
         ? backend.items.slice(-1)
         : backend.items.slice(start, start + limit);
       const failure = backend.failures.has(start);
@@ -65,7 +66,7 @@ const test = base.extend({
         send();
       }
     });
-    const config = loadConfig({ MAILHOG_URL: upstream.url, PAGE_SIZE: String(pageSize) });
+    const config = loadConfig({ MAILHOG_URL: upstream.url, PAGE_SIZE: String(pageSize), MAILHOG_STORAGE: storage });
     const app = await listen(createApp(config));
     try {
       backend.url = app.url;
@@ -364,4 +365,54 @@ test('P13: pagination is keyboard accessible and fits desktop and mobile', async
   } finally {
     await mobile.close();
   }
+});
+
+test.describe('maildir backend', () => {
+  test.use({ storage: 'maildir' });
+  test('P14: paginates a full unsorted maildir inbox', async ({ page, backend }) => {
+    const sorted = backend.items.map((item, index) => ({
+      ...item, Created: new Date(Date.UTC(2026, 11, 21, 18, 42, 0) - index * 1000).toISOString(),
+    }));
+    backend.items = sorted.slice().reverse();
+    await page.goto(backend.url);
+    const displayedIds = [];
+    for (const [start, text] of [[0, '1–25 of 61'], [25, '26–50 of 61'], [50, '51–61 of 61']]) {
+      await expect(range(page)).toHaveText(text);
+      displayedIds.push(...await ids(page));
+      if (start < 50) await next(page).click();
+    }
+    expect(displayedIds).toEqual(sorted.map(item => item.ID));
+    await expect(next(page)).toBeDisabled();
+    await expect(page.getByRole('alert')).toBeHidden();
+    expect(offsets(backend)).toEqual([0, 25, 50]);
+  });
+});
+
+test('P15: navigation uses the smaller known total throughout correction', async ({ page, backend }) => {
+  await openThirdPage(page, backend);
+  backend.items = messages(50);
+  const correction = backend.hold(25);
+  await refresh(page).click();
+  await waitForGate(correction);
+  await expect(range(page)).toHaveText('51–61 of 61');
+  await expect(next(page)).toBeDisabled();
+  await expect(previous(page)).toBeEnabled();
+  await next(page).dispatchEvent('click');
+  expect(offsets(backend)).toEqual([0, 25, 50, 50, 25]);
+
+  // A new selection during correction must retain the known navigation bound.
+  const first = backend.hold(0);
+  await previous(page).click();
+  await waitForGate(first);
+  const second = backend.hold(25);
+  await next(page).click();
+  await waitForGate(second);
+  await expect(next(page)).toBeDisabled();
+  await next(page).dispatchEvent('click');
+  expect(offsets(backend)).toEqual([0, 25, 50, 50, 25, 0, 25]);
+  correction.release();
+  first.release();
+  second.release();
+  await expect(range(page)).toHaveText('26–50 of 50');
+  await expect(next(page)).toBeDisabled();
 });

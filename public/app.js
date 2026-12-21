@@ -15,6 +15,7 @@ const state = {
   config: null,
   lastResult: null,
   requestedStart: 0,
+  navigationTotal: null,
   pending: false,
   error: null,
   requestGeneration: 0,
@@ -132,7 +133,7 @@ function canGoPrevious() {
 
 function canGoNext() {
   const result = state.lastResult;
-  if (!result || state.requestedStart + state.config.pageSize >= result.total) return false;
+  if (!result || state.requestedStart + state.config.pageSize >= state.navigationTotal) return false;
   if (state.requestedStart !== result.start) return true;
   return result.count > 0 && result.start + result.count < result.total;
 }
@@ -206,6 +207,7 @@ async function loadInbox(start = 0, refreshing = false) {
     while (start > 0 && start >= result.total) {
       start = result.total === 0 ? 0 : Math.floor((result.total - 1) / state.config.pageSize) * state.config.pageSize;
       state.requestedStart = start;
+      state.navigationTotal = result.total;
       renderPagination();
       result = await fetchInbox(start, controller.signal);
       if (generation !== state.requestGeneration) return;
@@ -221,10 +223,12 @@ async function loadInbox(start = 0, refreshing = false) {
 
     messageList.replaceChildren(rows);
     state.lastResult = result;
+    state.navigationTotal = result.total;
     state.error = null;
   } catch (error) {
     if (generation !== state.requestGeneration) return;
     state.requestedStart = state.lastResult?.start ?? 0;
+    state.navigationTotal = state.lastResult?.total ?? null;
     const operation = state.config ? 'messages' : 'configuration';
     state.error = {
       message: error instanceof RequestError

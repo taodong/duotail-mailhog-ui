@@ -58,6 +58,7 @@ async function setup(t, handler = (request, response) => sendJson(response), opt
   const config = loadConfig({
     MAILHOG_URL: upstream.url + (options.prefix ?? ''),
     PAGE_SIZE: String(options.pageSize ?? 25),
+    MAILHOG_STORAGE: options.storage ?? 'memory',
   });
   const app = await listen(t, createApp(config, { mailhogTimeoutMs: options.timeoutMs }));
   return { ...app, upstream, requests };
@@ -150,6 +151,44 @@ test('H08: accepts summary items with missing optional message fields', async (t
   const response = await fetch(url + messagesPath);
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), result);
+});
+
+test('H23: normalizes maildir pages with deterministic received-time ordering', async (t) => {
+  const items = [
+    { ID: 'missing' },
+    { ID: 'older', Created: '2026-12-20T12:00:00Z' },
+    { ID: 'b', Created: '2026-12-21T12:00:00Z' },
+    { ID: 'invalid', Created: 'invalid' },
+    { ID: 'a', Created: '2026-12-21T04:00:00-08:00' },
+  ];
+  const upstream = { total: 99, count: items.length, start: 0, items, extra: true };
+  const { url, requests } = await setup(t, (request, response) => sendJson(response, upstream), { storage: 'maildir' });
+  for (const [start, expected] of [[0, ['a', 'b']], [2, ['older', 'invalid']], [4, ['missing']], [6, []]]) {
+    const response = await fetch(`${url}${messagesPath}?start=${start}&limit=2`);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      total: 5, count: expected.length, start, items: expected.map(id => items.find(item => item.ID === id)), extra: true,
+    });
+  }
+  assert.deepEqual(requests.map(request => request.url), [0, 2, 4, 6].map(start => `${messagesPath}?start=${start}&limit=2`));
+});
+
+test('H24: applies maildir v2 pagination defaults and caps', async (t) => {
+  const items = Array.from({ length: 261 }, (_, index) => ({ ID: `message-${String(index).padStart(3, '0')}` }));
+  const upstream = { total: items.length, count: items.length, start: 0, items };
+  const { url } = await setup(t, (request, response) => sendJson(response, upstream), { storage: 'maildir', pageSize: 10 });
+  for (const [query, start, count] of [['', 0, 50], ['?start=-1&limit=0', 0, 50], ['?start=abc&limit=1.5', 0, 50], ['?start=10&limit=300', 10, 250], ['?start=261&limit=25', 261, 0]]) {
+    const response = await fetch(url + messagesPath + query);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { total: 261, count, start, items: items.slice(start, start + count) });
+  }
+});
+
+test('H25: preserves native MongoDB pages', async (t) => {
+  const { url } = await setup(t, undefined, { storage: 'mongodb' });
+  const response = await fetch(`${url}${messagesPath}?start=25&limit=25`);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), messageResult);
 });
 
 test('H09: unsupported operations never reach MailHog', async (t) => {
