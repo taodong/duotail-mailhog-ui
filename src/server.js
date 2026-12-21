@@ -2,10 +2,12 @@ const http = require('node:http');
 const path = require('node:path');
 const express = require('express');
 const { loadConfig } = require('./config');
+const { createMailhogClient, MailhogError } = require('./mailhog');
 
-function createApp(config) {
+function createApp(config, { mailhogTimeoutMs } = {}) {
   const app = express();
   const publicDirectory = path.join(__dirname, '..', 'public');
+  const mailhog = createMailhogClient(config, { timeoutMs: mailhogTimeoutMs });
 
   app.get('/config', (request, response) => {
     response.set('Cache-Control', 'no-store');
@@ -13,6 +15,47 @@ function createApp(config) {
       pageSize: config.pageSize,
       backendIdentifier: config.backendIdentifier,
     });
+  });
+
+  app.all('/api/v2/messages', async (request, response, next) => {
+    if (request.method !== 'GET' || request.path !== '/api/v2/messages') {
+      return response.sendStatus(404);
+    }
+
+    response.set('Cache-Control', 'no-store');
+
+    const queryStart = request.originalUrl.indexOf('?');
+    const query = new URLSearchParams(queryStart === -1 ? '' : request.originalUrl.slice(queryStart + 1));
+    const parameters = new URLSearchParams();
+    for (const name of ['start', 'limit']) {
+      if (query.has(name)) parameters.set(name, query.get(name));
+    }
+
+    const controller = new AbortController();
+    const cancel = () => {
+      if (!response.writableEnded) controller.abort();
+    };
+    response.once('close', cancel);
+
+    try {
+      const result = await mailhog.listMessages(parameters, { signal: controller.signal });
+      if (!controller.signal.aborted) {
+        response.status(200).type('application/json').end(JSON.stringify(result));
+      }
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      if (!(error instanceof MailhogError)) return next(error);
+
+      response.status(error.status).json({
+        error: {
+          code: error.code,
+          message: error.message,
+          upstreamStatus: error.upstreamStatus,
+        },
+      });
+    } finally {
+      response.removeListener('close', cancel);
+    }
   });
 
   app.use(express.static(publicDirectory, {

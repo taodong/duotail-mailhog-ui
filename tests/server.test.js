@@ -110,7 +110,7 @@ test('S04: returns only browser-facing configuration', async (t) => {
 
 test('S05: returns 404 for unsupported routes', async (t) => {
   const { url } = await listen(t);
-  for (const route of ['/missing', '/api/v2/messages']) {
+  for (const route of ['/missing', '/api/v2/search']) {
     assert.equal((await fetch(url + route)).status, 404);
   }
   assert.equal((await fetch(url + '/config', { method: 'POST' })).status, 404);
