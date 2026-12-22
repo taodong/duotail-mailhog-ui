@@ -250,3 +250,49 @@ test('R04: serves only the DOMPurify ES module under /vendor', async (t) => {
   }
   assert.equal((await rawRequest(url, '/vendor/purify.es.mjs', 'POST')).status, 404);
 });
+
+test('R05: rejects stale backend identifiers locally and accepts current or absent identifiers', async (t) => {
+  const calls = [];
+  const message = {
+    ID: 'id',
+    Content: { Headers: { Subject: ['Example'] } },
+    Raw: { Data: 'Subject: Example\r\nContent-Type: text/plain\r\n\r\nHello' },
+  };
+  const upstream = http.createServer((request, response) => {
+    calls.push(request.headers);
+    const result = request.url.startsWith('/api/v1/')
+      ? message
+      : { total: 1, count: 1, start: 0, items: [message] };
+    response.setHeader('Content-Type', 'application/json').end(JSON.stringify(result));
+  });
+  upstream.listen(0, '127.0.0.1');
+  await once(upstream, 'listening');
+  t.after(() => new Promise(resolve => upstream.close(resolve)));
+  const config = loadConfig({ MAILHOG_URL: `http://127.0.0.1:${upstream.address().port}` });
+  const { url } = await listen(t, config);
+  const routes = [
+    '/api/v2/messages?start=0&limit=1',
+    '/api/v2/search?kind=containing&query=Example',
+    '/api/v1/messages/id',
+    '/messages/id/content',
+  ];
+  const header = 'X-Duotail-Backend-Identifier';
+  for (const route of routes) {
+    const response = await fetch(url + route, { headers: { [header]: 'stale' } });
+    assert.equal(response.status, 409, route);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await response.json(), {
+      error: { code: 'BACKEND_CHANGED', message: 'MailHog backend changed. Retry the request.' },
+    });
+  }
+  assert.equal(calls.length, 0);
+  for (const route of routes) {
+    for (const headers of [{}, { [header]: config.backendIdentifier }]) {
+      const response = await fetch(url + route, { headers });
+      assert.equal(response.status, 200, route);
+      await response.json();
+    }
+  }
+  assert.equal(calls.length, routes.length * 2);
+  assert.ok(calls.every(headers => headers[header.toLowerCase()] === undefined));
+});
