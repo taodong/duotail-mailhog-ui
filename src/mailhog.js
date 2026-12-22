@@ -52,7 +52,7 @@ function paginateMaildir(result, parameters) {
 }
 
 function createMailhogClient(config, { timeoutMs = 10000 } = {}) {
-  async function requestJson(path, parameters, { signal, kind = 'inbox' } = {}) {
+  async function request(path, parameters, { signal, kind = 'inbox', accept }, readBody) {
     const url = new URL(config.mailhogUrl + path);
     url.search = new URLSearchParams(parameters).toString();
 
@@ -63,14 +63,14 @@ function createMailhogClient(config, { timeoutMs = 10000 } = {}) {
     try {
       const response = await fetch(url, {
         method: 'GET',
-        headers: { Accept: 'application/json' },
+        headers: { Accept: accept },
         redirect: 'manual',
         signal: requestSignal,
       });
 
       if (response.status !== 200) {
         await response.body?.cancel().catch(() => {});
-        if (kind === 'message' && response.status === 404) {
+        if (['message', 'download'].includes(kind) && response.status === 404) {
           throw new MailhogError(404, 'MAILHOG_MESSAGE_NOT_FOUND', 'MailHog message was not found.', 404);
         }
         throw new MailhogError(
@@ -81,12 +81,7 @@ function createMailhogClient(config, { timeoutMs = 10000 } = {}) {
         );
       }
 
-      const body = await response.text();
-      try {
-        return JSON.parse(body);
-      } catch {
-        throw invalidResponse(kind);
-      }
+      return await readBody(response);
     } catch (error) {
       if (signal?.aborted) throw signal.reason;
       if (timeout.signal.aborted) {
@@ -97,6 +92,17 @@ function createMailhogClient(config, { timeoutMs = 10000 } = {}) {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  function requestJson(path, parameters, { signal, kind = 'inbox' } = {}) {
+    return request(path, parameters, { signal, kind, accept: 'application/json' }, async response => {
+      const body = await response.text();
+      try {
+        return JSON.parse(body);
+      } catch {
+        throw invalidResponse(kind);
+      }
+    });
   }
 
   async function listMessages(parameters, { signal } = {}) {
@@ -123,7 +129,23 @@ function createMailhogClient(config, { timeoutMs = 10000 } = {}) {
     return result;
   }
 
-  return { listMessages, searchMessages, getMessage };
+  function downloadMessage(id, { signal } = {}) {
+    return request('/api/v1/messages/' + encodeURIComponent(id) + '/download', undefined, {
+      signal,
+      kind: 'download',
+      accept: 'message/rfc822, application/octet-stream',
+    }, async response => {
+      const body = Buffer.from(await response.arrayBuffer());
+      if (!body.length) throw invalidResponse('download');
+      return {
+        body,
+        contentType: response.headers.get('content-type'),
+        contentDisposition: response.headers.get('content-disposition'),
+      };
+    });
+  }
+
+  return { listMessages, searchMessages, getMessage, downloadMessage };
 }
 
 module.exports = { createMailhogClient, MailhogError };

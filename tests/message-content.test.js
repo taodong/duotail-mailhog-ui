@@ -155,7 +155,7 @@ test('C04: blocks unsupported methods and paths and invalid ID segments locally'
   const { app, requests } = await setup(t);
   for (const path of [
     '/api/v1/messages', '/api/v1/messages/', '/api/V1/messages/id', '/api/v1/%6dessages/id',
-    '/api/v1/messages/id/', '/api/v1/messages/id/download', '/api/v1/messages/id/release',
+    '/api/v1/messages/id/', '/api/v1/messages/id/release',
     '/api/v1/messages/id/mime/part/0/download', '/messages/id/content/', '/messages/id/Content',
     '/messages//content', '/messages/id/extra/content',
   ]) {

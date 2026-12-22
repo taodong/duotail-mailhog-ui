@@ -260,6 +260,9 @@ test('R05: rejects stale backend identifiers locally and accepts current or abse
   };
   const upstream = http.createServer((request, response) => {
     calls.push(request.headers);
+    if (request.url.endsWith('/download')) {
+      return response.setHeader('Content-Type', 'message/rfc822').end(message.Raw.Data);
+    }
     const result = request.url.startsWith('/api/v1/')
       ? message
       : { total: 1, count: 1, start: 0, items: [message] };
@@ -275,6 +278,7 @@ test('R05: rejects stale backend identifiers locally and accepts current or abse
     '/api/v2/search?kind=containing&query=Example',
     '/api/v1/messages/id',
     '/messages/id/content',
+    '/api/v1/messages/id/download',
   ];
   const header = 'X-Duotail-Backend-Identifier';
   for (const route of routes) {
@@ -290,7 +294,8 @@ test('R05: rejects stale backend identifiers locally and accepts current or abse
     for (const headers of [{}, { [header]: config.backendIdentifier }]) {
       const response = await fetch(url + route, { headers });
       assert.equal(response.status, 200, route);
-      await response.json();
+      if (route.endsWith('/download')) assert.equal(await response.text(), message.Raw.Data);
+      else await response.json();
     }
   }
   assert.equal(calls.length, routes.length * 2);

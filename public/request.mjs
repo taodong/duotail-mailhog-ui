@@ -6,34 +6,46 @@ export class RequestError extends Error {
   }
 }
 
-export async function requestJson(url, fallbackMessage, signal, backendIdentifier) {
+export async function fetchResponse(url, fallbackMessage, signal, backendIdentifier, redirect) {
   let response;
   try {
     const headers = backendIdentifier === undefined ? undefined : {
       'X-Duotail-Backend-Identifier': backendIdentifier,
     };
-    response = await fetch(url, { cache: 'no-store', signal, headers });
+    response = await fetch(url, { cache: 'no-store', signal, headers, redirect });
   } catch {
     throw new RequestError(fallbackMessage, true);
   }
 
-  let result;
+  return response;
+}
+
+async function readJson(response, fallbackMessage) {
   try {
-    result = await response.json();
+    return await response.json();
   } catch (error) {
     throw new RequestError(fallbackMessage, error instanceof TypeError);
   }
+}
 
-  if (!response.ok) {
-    const message = result?.error?.message;
-    const code = typeof result?.error?.code === 'string' ? result.error.code : null;
-    throw new RequestError(
-      typeof message === 'string' && message.trim() ? message : fallbackMessage,
-      code === 'MAILHOG_UNAVAILABLE' || code === 'MAILHOG_TIMEOUT',
-      code,
-    );
-  }
+function responseError(result, fallbackMessage) {
+  const message = result?.error?.message;
+  const code = typeof result?.error?.code === 'string' ? result.error.code : null;
+  return new RequestError(
+    typeof message === 'string' && message.trim() ? message : fallbackMessage,
+    code === 'MAILHOG_UNAVAILABLE' || code === 'MAILHOG_TIMEOUT',
+    code,
+  );
+}
 
+export async function readResponseError(response, fallbackMessage) {
+  return responseError(await readJson(response, fallbackMessage), fallbackMessage);
+}
+
+export async function requestJson(url, fallbackMessage, signal, backendIdentifier) {
+  const response = await fetchResponse(url, fallbackMessage, signal, backendIdentifier);
+  const result = await readJson(response, fallbackMessage);
+  if (!response.ok) throw responseError(result, fallbackMessage);
   return result;
 }
 
