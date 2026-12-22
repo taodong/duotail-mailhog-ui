@@ -237,7 +237,8 @@ test('D01: opens the correct message from inbox page 2 and search page 2', async
   await expect(page).toHaveTitle('Message 13 — Duotail MailHog Inbox');
   await expect(button(page, 'Refresh')).toBeHidden();
   await expect(button(page, 'Delete all')).toBeHidden();
-  for (const name of ['Delete', 'Download EML']) await expect(button(page, name)).toBeDisabled();
+  await expect(button(page, 'Delete')).toBeDisabled();
+  await expect(button(page, 'Download EML')).toBeEnabled();
   await expect(button(page, 'Unread')).toBeEnabled();
 
   await button(page, 'Back to inbox').click();

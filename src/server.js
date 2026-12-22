@@ -4,8 +4,13 @@ const express = require('express');
 const { loadConfig } = require('./config');
 const { createMailhogClient, MailhogError } = require('./mailhog');
 const { buildMessageContent } = require('./message-content');
+const { sendDownload } = require('./download');
 
-async function respondWithMailhog(response, next, load) {
+function sendJson(response, result) {
+  response.status(200).type('application/json').end(JSON.stringify(result));
+}
+
+async function respondWithMailhog(response, next, load, send = sendJson) {
   const controller = new AbortController();
   const cancel = () => {
     if (!response.writableEnded) controller.abort();
@@ -15,7 +20,7 @@ async function respondWithMailhog(response, next, load) {
   try {
     const result = await load(controller.signal);
     if (!controller.signal.aborted) {
-      response.status(200).type('application/json').end(JSON.stringify(result));
+      send(response, result);
     }
   } catch (error) {
     if (controller.signal.aborted) return;
@@ -100,14 +105,17 @@ function createApp(config, { mailhogTimeoutMs } = {}) {
     // Match the raw path to avoid Express decoding a malformed ID before validation.
     const proxy = /^\/api\/v1\/messages\/([^/]+)$/.exec(request.path);
     const content = /^\/messages\/([^/]+)\/content$/.exec(request.path);
-    if (!proxy && !content) return next();
+    const download = /^\/api\/v1\/messages\/([^/]+)\/download$/.exec(request.path);
+    if (!proxy && !content && !download) return next();
     if (request.method !== 'GET') return response.sendStatus(404);
 
     response.set('Cache-Control', 'no-store');
     if (rejectStaleBackend(request, response, config)) return;
     let id;
     try {
-      id = decodeMessageId((proxy || content)[1]);
+      id = decodeMessageId((proxy || content || download)[1]);
+      // MailHog routes on its decoded URL path, including escaped separators.
+      if (download && /[/\\]/.test(id)) throw new URIError('Invalid download message ID');
     } catch {
       return response.status(400).json({
         error: {
@@ -115,6 +123,11 @@ function createApp(config, { mailhogTimeoutMs } = {}) {
           message: 'Message ID is invalid.',
         },
       });
+    }
+
+    if (download) {
+      return respondWithMailhog(response, next, signal => mailhog.downloadMessage(id, { signal }),
+        (response, result) => sendDownload(response, result, id));
     }
 
     return respondWithMailhog(response, next, async signal => {

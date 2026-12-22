@@ -170,7 +170,8 @@ main { padding: 1rem 1.5rem; }
   color: #324d68;
 }
 
-#inbox-error {
+#inbox-error,
+#download-error {
   background: #fff0f0;
   color: #8d2525;
   border: 1px solid #ebc1c1;

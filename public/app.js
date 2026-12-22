@@ -2,6 +2,7 @@ import { summarizeMessage } from './message-summary.mjs';
 import { RequestError, isObject, requestJson } from './request.mjs';
 import { clearMessage, fetchMessageContent, messagePath, renderMessage } from './message-detail.mjs';
 import { createReadState } from './read-state.mjs';
+import { downloadFallback, fetchMessageDownload, saveMessageDownload } from './message-download.mjs';
 
 const refreshButton = document.getElementById('refresh');
 const messageCount = document.getElementById('message-count');
@@ -26,6 +27,9 @@ const headerActions = document.querySelector('.header-actions');
 const inboxView = document.getElementById('inbox-view');
 const messageView = document.getElementById('message-view');
 const backButton = document.getElementById('back-to-inbox');
+const downloadButton = document.getElementById('download-message');
+const downloadStatus = document.getElementById('download-status');
+const downloadError = document.getElementById('download-error');
 const unreadButton = document.getElementById('unread-message');
 const readStateWarning = document.getElementById('read-state-warning');
 const messageLoading = document.getElementById('message-loading');
@@ -62,6 +66,9 @@ const detail = {
   controller: null,
   displayed: false,
   returning: false,
+  downloadController: null,
+  downloadError: null,
+  downloadBackendChanged: false,
 };
 
 async function loadConfig(signal, fallback = 'Unable to load configuration. Select Refresh to try again.') {
@@ -459,7 +466,19 @@ function renderDetailFeedback() {
   messageError.hidden = !detail.error;
   messageErrorText.textContent = detail.error?.message ?? '';
   unreadButton.disabled = !detail.displayed || detail.pending || Boolean(detail.error) || detail.returning;
+  renderDownloadFeedback();
   setFeedback();
+}
+
+function renderDownloadFeedback() {
+  const pending = detail.downloadController !== null;
+  downloadButton.disabled = state.view !== 'message' || !detail.displayed || detail.pending ||
+    Boolean(detail.error) || detail.returning || pending || detail.downloadBackendChanged;
+  downloadStatus.hidden = !pending;
+  downloadError.hidden = !detail.downloadError;
+  if (downloadError.textContent !== (detail.downloadError ?? '')) {
+    downloadError.textContent = detail.downloadError ?? '';
+  }
 }
 
 function cancelDetail() {
@@ -470,6 +489,11 @@ function cancelDetail() {
   detail.displayed = false;
   detail.returning = false;
   unreadButton.disabled = true;
+  detail.downloadController?.abort();
+  detail.downloadController = null;
+  detail.downloadError = null;
+  detail.downloadBackendChanged = false;
+  renderDownloadFeedback();
 }
 
 function showDetailError(message, disconnected = false) {
@@ -609,6 +633,40 @@ function returnToInbox() {
 }
 
 backButton.addEventListener('click', returnToInbox);
+downloadButton.addEventListener('click', async () => {
+  if (downloadButton.disabled) return;
+  const { id, generation } = detail;
+  const { backendIdentifier } = state.config;
+  const controller = new AbortController();
+  const hadFocus = document.activeElement === downloadButton;
+  const current = () => detail.downloadController === controller &&
+    detail.generation === generation && detail.id === id &&
+    state.config.backendIdentifier === backendIdentifier && state.view === 'message' && !detail.returning;
+
+  detail.downloadController = controller;
+  detail.downloadError = null;
+  renderDownloadFeedback();
+
+  try {
+    const download = await fetchMessageDownload(id, controller.signal, backendIdentifier);
+    if (current()) saveMessageDownload(download);
+  } catch (error) {
+    if (!current()) return;
+    if (error.code === 'BACKEND_CHANGED') {
+      detail.downloadBackendChanged = true;
+      detail.downloadError = 'MailHog backend changed. Return to inbox and reopen the message to download it.';
+    } else {
+      const message = error instanceof RequestError ? error.message : downloadFallback;
+      detail.downloadError = `${message} Select Download EML to try again.`;
+    }
+  } finally {
+    if (current()) {
+      detail.downloadController = null;
+      renderDownloadFeedback();
+      if (hadFocus && document.activeElement === document.body && !downloadButton.disabled) downloadButton.focus();
+    }
+  }
+});
 unreadButton.addEventListener('click', () => {
   if (unreadButton.disabled) return;
   unreadButton.disabled = true;
