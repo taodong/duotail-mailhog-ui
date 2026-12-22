@@ -10,7 +10,7 @@ const deleteAllButton = document.getElementById('delete-all');
 const deleteAllDialog = document.getElementById('delete-all-dialog');
 const deleteAllStatus = document.getElementById('delete-all-status');
 const messageCount = document.getElementById('message-count');
-const connectionStatus = document.getElementById('connection-status');
+const lastSync = document.getElementById('last-sync');
 const loading = document.getElementById('loading');
 const inboxError = document.getElementById('inbox-error');
 const inboxNotice = document.getElementById('inbox-notice');
@@ -63,7 +63,7 @@ const state = {
   requestGeneration: 0,
   requestController: null,
   view: 'inbox',
-  reachable: false,
+  lastSync: null,
   pendingFocusId: null,
   resetOnReturn: false,
 };
@@ -129,7 +129,7 @@ function initializeConfig(config) {
     state.navigationResult = null;
     state.inboxTotal = null;
     state.error = null;
-    state.reachable = false;
+    state.lastSync = null;
     state.pendingFocusId = null;
     setFeedback();
   }
@@ -279,23 +279,27 @@ function renderPagination() {
   if (pageRange.textContent !== range) pageRange.textContent = range;
 }
 
-function setConnection(name, text) {
-  connectionStatus.dataset.state = name;
-  connectionStatus.textContent = text;
-}
+const timeFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+const dateTimeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
 
-function renderConnection() {
-  if (state.view === 'message' && detail.error) {
-    if (detail.error.disconnected) setConnection('disconnected', 'Disconnected');
-    else setConnection('error', 'Message unavailable');
-  } else if (state.view === 'inbox' && state.error) {
-    if (state.error.disconnected) setConnection('disconnected', 'Disconnected');
-    else setConnection('error', 'Inbox unavailable');
-  } else if (state.reachable) {
-    setConnection('unavailable', 'Live updates unavailable');
-  } else {
-    setConnection('connecting', 'Connecting');
+function renderLastSync() {
+  const synced = state.lastSync;
+  if (!synced) {
+    if (lastSync.textContent !== 'Not synced yet') lastSync.textContent = 'Not synced yet';
+    lastSync.removeAttribute('title');
+    return;
   }
+  // "Today" is judged at render time, so a page left open overnight shows the date.
+  const today = synced.toDateString() === new Date().toDateString();
+  const text = (today ? timeFormat : dateTimeFormat).format(synced);
+  const iso = synced.toISOString();
+  const current = lastSync.querySelector('time');
+  if (current?.dateTime === iso && current.textContent === text) return;
+  const time = document.createElement('time');
+  time.dateTime = iso;
+  time.textContent = text;
+  lastSync.replaceChildren('Last synced ', time);
+  lastSync.title = dateTimeFormat.format(synced);
 }
 
 function setFeedback() {
@@ -315,7 +319,7 @@ function setFeedback() {
     ? 'Messages: unknown'
     : knownCount + (state.error ? ' (stale)' : '');
 
-  renderConnection();
+  renderLastSync();
 
   emptyState.hidden = !state.lastResult || state.lastResult.count !== 0;
   const matchTotal = state.lastResult?.total;
@@ -380,7 +384,7 @@ async function loadPage(search = null, start = 0, action = 'load', reloadConfig 
     state.lastResult = result;
     state.inboxTotal = inboxTotal;
     state.error = null;
-    state.reachable = true;
+    state.lastSync = new Date();
     if (state.view === 'inbox' && location.pathname === '/') {
       history.replaceState({ view: 'inbox', search, start: result.start }, '', '/');
     }
@@ -608,7 +612,6 @@ async function openDetail(id, reloadConfig = false) {
       fetchInboxTotal(controller.signal).then(total => {
         if (generation !== detail.generation) return;
         state.inboxTotal = total;
-        state.reachable = true;
         renderDetailFeedback();
       }, () => {});
     }
@@ -619,7 +622,6 @@ async function openDetail(id, reloadConfig = false) {
     if (generation !== detail.generation) return;
     detail.content = content;
     detail.pending = false;
-    state.reachable = true;
     renderMessage(content);
     document.title = `${content.subject} — ${appTitle}`;
     messageSubject.focus();

@@ -86,7 +86,8 @@ test.use({ locale: 'en-US', timezoneId: 'UTC' });
 const rows = page => page.getByRole('link');
 const count = page => page.locator('#message-count');
 const refresh = page => page.getByRole('button', { name: 'Refresh' });
-const connection = page => page.locator('#connection-status');
+const lastSync = page => page.locator('#last-sync');
+const syncedAt = page => lastSync(page).locator('time').getAttribute('datetime');
 
 test('I01: loads the header, logo, total and first page in API order', async ({ page, backend }) => {
   await page.goto(backend.url);
@@ -99,7 +100,7 @@ test('I01: loads the header, logo, total and first page in API order', async ({ 
   await expect(refresh(page)).toBeEnabled();
   await expect(page.getByRole('searchbox', { name: 'Search emails' })).toBeVisible();
   await expect(count(page)).toHaveText('61 messages');
-  await expect(connection(page)).toHaveText('Live updates unavailable');
+  await expect(lastSync(page)).toHaveText(/^Last synced \S/);
   await expect(rows(page)).toHaveCount(25);
   expect(await rows(page).evaluateAll(elements => elements.map(row => row.dataset.messageId)))
     .toEqual(backend.result.items.map(item => item.ID));
@@ -162,7 +163,7 @@ test('I04: shows loading until the first response completes', async ({ page, bac
   await page.goto(backend.url);
   await expect(page.locator('#loading')).toHaveText('Loading messages…');
   await expect(count(page)).toHaveText('Messages: unknown');
-  await expect(connection(page)).toHaveText('Connecting');
+  await expect(lastSync(page)).toHaveText('Not synced yet');
   await expect(refresh(page)).toBeDisabled();
   await expect(page.getByRole('list', { name: 'Messages' })).toHaveAttribute('aria-busy', 'true');
   await expect.poll(() => typeof backend.release).toBe('function');
@@ -222,21 +223,23 @@ test('I07: retains rows and prevents repeated submissions during refresh', async
   expect(backend.requests).toHaveLength(2);
 });
 
-for (const [failure, expectedError, status] of [
-  ['http', 'MailHog returned HTTP 503.', 'Inbox unavailable'],
-  ['malformed', 'MailHog returned an invalid inbox response.', 'Inbox unavailable'],
-  ['timeout', 'MailHog request timed out.', 'Disconnected'],
-  ['disconnect', 'Unable to communicate with MailHog.', 'Disconnected'],
+for (const [failure, expectedError] of [
+  ['http', 'MailHog returned HTTP 503.'],
+  ['malformed', 'MailHog returned an invalid inbox response.'],
+  ['timeout', 'MailHog request timed out.'],
+  ['disconnect', 'Unable to communicate with MailHog.'],
 ]) {
   test(`I08: preserves the last result and recovers after ${failure}`, async ({ page, backend }) => {
     await page.goto(backend.url);
     await expect(rows(page)).toHaveCount(25);
+    const synced = await syncedAt(page);
     backend.failure = failure;
     await refresh(page).click();
     await expect(page.getByRole('alert')).toHaveText(expectedError, { timeout: 10000 });
     await expect(rows(page)).toHaveCount(25);
     await expect(count(page)).toHaveText('61 messages (stale)');
-    await expect(connection(page)).toHaveText(status);
+    // A failed load keeps the last sync time.
+    expect(await syncedAt(page)).toBe(synced);
     await expect(refresh(page)).toBeEnabled();
 
     backend.failure = null;
@@ -244,7 +247,7 @@ for (const [failure, expectedError, status] of [
     await refresh(page).click();
     await expect(rows(page)).toHaveCount(1);
     await expect(count(page)).toHaveText('1 message');
-    await expect(connection(page)).toHaveText('Live updates unavailable');
+    await expect.poll(() => syncedAt(page)).not.toBe(synced);
     await expect(page.getByRole('alert')).toBeHidden();
   });
 }
@@ -265,7 +268,7 @@ test('I09: retries configuration after startup fails', async ({ page, backend })
   await page.goto(backend.url);
   await expect(page.getByRole('alert')).toContainText('Unable to load configuration');
   await expect(count(page)).toHaveText('Messages: unknown');
-  await expect(connection(page)).toHaveText('Inbox unavailable');
+  await expect(lastSync(page)).toHaveText('Not synced yet');
   await expect(page.locator('#empty-state')).toBeHidden();
   expect(backend.requests).toHaveLength(0);
   await refresh(page).click();

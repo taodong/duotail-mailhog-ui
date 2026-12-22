@@ -310,7 +310,8 @@ test('D05: a direct detail link loads the message and count and returns to the f
   await page.goto(backend.url + detailPath('text-only'));
   await expect(subject(page)).toHaveText('Text only');
   await expect(page.locator('#message-count')).toHaveText('30 messages');
-  await expect(page.locator('#connection-status')).toHaveText('Live updates unavailable');
+  // A detail load and its background count are not a list sync.
+  await expect(page.locator('#last-sync')).toHaveText('Not synced yet');
   expect(backend.requests.sort()).toEqual(['list:0:1', 'message:text-only']);
   await button(page, 'Back to inbox').click();
   await expect(page).toHaveURL(backend.url + '/');
@@ -477,16 +478,15 @@ test('D14: failed detail requests show errors and Try again recovers', async ({ 
   const id = 'text-only';
   const key = `message:${id}`;
   const cases = [
-    ['404', 'MailHog message was not found.', 'Message unavailable'],
-    ['500', /MailHog/, 'Message unavailable'],
-    ['null', 'MailHog returned an invalid message response.', 'Message unavailable'],
-    ['disconnect', 'Unable to communicate with MailHog.', 'Disconnected'],
+    ['404', 'MailHog message was not found.'],
+    ['500', /MailHog/],
+    ['null', 'MailHog returned an invalid message response.'],
+    ['disconnect', 'Unable to communicate with MailHog.'],
   ];
-  for (const [failure, text, status] of cases) {
+  for (const [failure, text] of cases) {
     backend.failures.set(key, failure);
     await page.goto(backend.url + detailPath(id));
     await expect(page.locator('#message-error-text')).toHaveText(text);
-    await expect(page.locator('#connection-status')).toHaveText(status);
     await expect(page.locator('#message-body')).toBeHidden();
     await expect(page.locator('#message-error')).toBeFocused();
   }
@@ -498,12 +498,10 @@ test('D14: failed detail requests show errors and Try again recovers', async ({ 
   await button(page, 'Try again').click();
   await expect(subject(page)).toHaveText('Text only');
   await expect(page.locator('#message-error')).toBeHidden();
-  await expect(page.locator('#connection-status')).toHaveText('Live updates unavailable');
 
   await page.route('**/content', route => route.abort(), { times: 1 });
   await page.goto(backend.url + detailPath(id));
   await expect(page.locator('#message-error-text')).toHaveText('Unable to load message.');
-  await expect(page.locator('#connection-status')).toHaveText('Disconnected');
 
   await page.goto(backend.url + '/message/%E0%A4%A');
   await expect(page.locator('body')).toHaveText('Message ID is invalid.');
