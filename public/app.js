@@ -53,6 +53,7 @@ const state = {
   lastResult: null,
   inboxTotal: null,
   requestedStart: 0,
+  requestedAction: 'load',
   navigationResult: null,
   pending: false,
   error: null,
@@ -321,6 +322,7 @@ async function loadPage(search = null, start = 0, action = 'load', reloadConfig 
   if (!sameSearch(search, state.requestedSearch)) state.navigationResult = null;
   state.requestedSearch = search;
   state.requestedStart = start;
+  state.requestedAction = action;
   state.pending = true;
   state.requestController?.abort();
   state.requestController = controller;
@@ -725,20 +727,24 @@ function deleteFailure(error) {
   return `${message === deleteFallback ? message : `${deleteFallback} ${message}`} Select Delete to try again.`;
 }
 
-function applyDeletion(id) {
-  state.readState.markUnread(id);
-  renderReadState();
-  for (const row of messageList.querySelectorAll('a.message-row')) {
-    if (row.dataset.messageId === id) row.closest('li').remove();
+function applyDeletion(id, generation, sameBackend) {
+  // On a changed backend, a message with this ID is a different message: leave its row and markers alone.
+  if (sameBackend) {
+    state.readState.markUnread(id);
+    renderReadState();
+    for (const row of messageList.querySelectorAll('a.message-row')) {
+      if (row.dataset.messageId === id) row.closest('li').remove();
+    }
+    if (state.pendingFocusId === id) state.pendingFocusId = null;
   }
-  if (state.pendingFocusId === id) state.pendingFocusId = null;
+  setInboxNotices(sameBackend ? 'Message deleted.' : 'Message deleted from the previous MailHog backend.');
 
-  if (state.view === 'message' && detail.id === id) {
-    setInboxNotices('Message deleted.');
+  if (state.view === 'message' && detail.id === id && (sameBackend || detail.generation === generation)) {
     returnToInbox();
-  } else if (state.view === 'inbox') {
-    setInboxNotices('Message deleted.');
-    loadPage(state.activeSearch, state.lastResult?.start ?? 0, 'refresh');
+  } else if (state.view === 'inbox' && sameBackend) {
+    // Keep a search or page change the user started while the deletion was pending.
+    if (state.pending) loadPage(state.requestedSearch, state.requestedStart, state.requestedAction);
+    else loadPage(state.activeSearch, state.lastResult?.start ?? 0, 'refresh');
   }
 }
 
@@ -768,7 +774,7 @@ deleteButton.addEventListener('click', async () => {
 
   if (!failure) {
     renderDetailFeedback();
-    if (sameBackend) applyDeletion(id);
+    applyDeletion(id, generation, sameBackend);
     return;
   }
 

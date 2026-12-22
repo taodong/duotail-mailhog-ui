@@ -354,3 +354,63 @@ test('DB11: works by keyboard and on a 375px viewport', async ({ page, backend }
   await expect(rows(page).first()).toBeFocused();
   expect(await overflow()).toBe(false);
 });
+
+for (const change of ['search', 'next']) {
+  test(`DB12: a ${change} started during a pending deletion is kept`, async ({ page, backend }) => {
+    backend.seed(change === 'next' ? 11 : 3);
+    await openRow(page, backend, 0);
+    const deletion = backend.hold(`delete:${idFor(0)}`);
+    await deleteButton(page).click();
+    await expect.poll(() => deletion.received).toBe(true);
+    await page.goBack();
+    await expect(rows(page).first()).toContainText('Welcome 1');
+    await expect(page.locator('#loading')).toBeHidden();
+    const list = backend.hold(change === 'next' ? 'list:5:5' : 'search:Report:0');
+    if (change === 'next') {
+      await button(page, 'Next').click();
+    } else {
+      await page.getByRole('searchbox').fill('Report');
+      await page.keyboard.press('Enter');
+    }
+    await expect.poll(() => list.received).toBe(true);
+    deletion.release();
+    await expect(notice(page)).toHaveText('Message deleted.');
+    if (change === 'next') {
+      await expect(page.locator('#page-range')).toHaveText('6–10 of 10');
+      expect(await subjects(page)).toEqual(['Welcome 7', 'Report 8', 'Welcome 9', 'Report 10', 'Welcome 11']);
+    } else {
+      await expect(page.locator('#search-result-title')).toHaveText('Containing “Report” — 1 match');
+      expect(await subjects(page)).toEqual(['Report 2']);
+      await expect(page.locator('#message-count')).toHaveText('2 messages');
+    }
+    list.release();
+    await page.waitForTimeout(200);
+    await expect(page.locator('#inbox-error')).toBeHidden();
+  });
+}
+
+test('DB13: a deletion that completes after a backend change reports it without touching the new backend', async ({ page, backend }) => {
+  await openRow(page, backend, 0);
+  const deletion = backend.hold(`delete:${idFor(0)}`);
+  await deleteButton(page).click();
+  await expect.poll(() => deletion.received).toBe(true);
+
+  const other = { ...message(0, 'Backend B: '), ID: idFor(0) };
+  await page.route('**/config', route => route.fulfill({ json: { pageSize: 5, backendIdentifier: 'backend-b' } }));
+  await page.route('**/api/v2/messages?**', route => {
+    if (route.request().headers()['x-duotail-backend-identifier'] === 'backend-b') {
+      return route.fulfill({ json: { total: 1, count: 1, start: 0, items: [other] } });
+    }
+    return route.fulfill({ status: 409, json: { error: { code: 'BACKEND_CHANGED', message: 'MailHog backend changed. Retry the request.' } } });
+  });
+  await page.goBack();
+  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page).first()).toContainText('Backend B: Welcome 1');
+
+  deletion.release();
+  await expect(notice(page)).toHaveText('Message deleted from the previous MailHog backend.');
+  await expect(rows(page)).toHaveCount(1);
+  expect(await savedIds(page, backend.firstKey)).toEqual([idFor(0)]);
+  expect(await page.evaluate(() => localStorage.getItem('duotail-mailhog:read:v1:backend-b'))).toBeNull();
+  expect(backend.store.A.map(item => item.ID)).toEqual([idFor(1), idFor(2)]);
+});
