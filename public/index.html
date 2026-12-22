@@ -45,6 +45,7 @@
         <p id="inbox-error" role="alert" hidden></p>
         <p id="inbox-notice" role="status" hidden></p>
         <p id="inbox-action-error" role="alert" hidden></p>
+        <p id="delete-all-status" role="status" hidden>Deleting all messages…</p>
       </div>
 
       <h2 id="search-result-title" role="status" hidden></h2>
@@ -109,5 +110,16 @@
         </div>
       </article>
     </main>
+    <dialog id="delete-all-dialog" class="confirm-dialog" aria-labelledby="delete-all-title"
+            aria-describedby="delete-all-description">
+      <form method="dialog">
+        <h2 id="delete-all-title">Delete all messages?</h2>
+        <p id="delete-all-description">This permanently deletes every message in MailHog, including messages outside the current page or search.</p>
+        <div class="dialog-actions">
+          <button value="cancel" autofocus>Cancel</button>
+          <button value="confirm" class="danger-button">Delete all messages</button>
+        </div>
+      </form>
+    </dialog>
   </body>
 </html>

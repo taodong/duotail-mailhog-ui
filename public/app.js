@@ -1,11 +1,14 @@
 import { summarizeMessage } from './message-summary.mjs';
 import { RequestError, isObject, requestJson } from './request.mjs';
 import { clearMessage, fetchMessageContent, messagePath, renderMessage } from './message-detail.mjs';
-import { createReadState } from './read-state.mjs';
+import { clearReadState, createReadState } from './read-state.mjs';
 import { downloadFallback, fetchMessageDownload, saveMessageDownload } from './message-download.mjs';
-import { deleteFallback, deleteMessage } from './message-delete.mjs';
+import { deleteAllFallback, deleteAllMessages, deleteFallback, deleteMessage } from './message-delete.mjs';
 
 const refreshButton = document.getElementById('refresh');
+const deleteAllButton = document.getElementById('delete-all');
+const deleteAllDialog = document.getElementById('delete-all-dialog');
+const deleteAllStatus = document.getElementById('delete-all-status');
 const messageCount = document.getElementById('message-count');
 const connectionStatus = document.getElementById('connection-status');
 const loading = document.getElementById('loading');
@@ -62,6 +65,7 @@ const state = {
   view: 'inbox',
   reachable: false,
   pendingFocusId: null,
+  resetOnReturn: false,
 };
 
 const detail = {
@@ -86,6 +90,12 @@ const deletion = {
   pending: false,
   error: null,
   backendChanged: false,
+};
+
+const deleteAll = {
+  pending: false,
+  backendIdentifier: null,
+  completed: 0,
 };
 
 async function loadConfig(signal, fallback = 'Unable to load configuration. Select Refresh to try again.') {
@@ -229,12 +239,12 @@ function renderRows(items) {
 }
 
 function canGoPrevious() {
-  return Boolean(state.lastResult && sameSearch(state.activeSearch, state.requestedSearch) && state.requestedStart > 0);
+  return !deleteAll.pending && Boolean(state.lastResult && sameSearch(state.activeSearch, state.requestedSearch) && state.requestedStart > 0);
 }
 
 function canGoNext() {
   const result = state.navigationResult;
-  if (!state.lastResult || !result || !sameSearch(state.activeSearch, state.requestedSearch) ||
+  if (deleteAll.pending || !state.lastResult || !result || !sameSearch(state.activeSearch, state.requestedSearch) ||
       state.requestedStart + state.config.pageSize >= result.total) return false;
   if (state.requestedStart !== result.start) return true;
   return result.count > 0 && result.start + result.count < result.total;
@@ -242,12 +252,13 @@ function canGoNext() {
 
 function renderSearchControls() {
   const hasDraft = Boolean(searchInput.value.trim());
-  searchInput.disabled = !state.config;
+  const available = Boolean(state.config) && !deleteAll.pending;
+  searchInput.disabled = !available;
   searchChoices.hidden = !hasDraft;
   for (const button of [containingButton, toButton, fromButton]) {
-    button.disabled = !state.config || !hasDraft;
+    button.disabled = !available || !hasDraft;
   }
-  clearSearch.disabled = !state.config || !(searchInput.value || state.activeSearch || state.requestedSearch);
+  clearSearch.disabled = !available || !(searchInput.value || state.activeSearch || state.requestedSearch);
 }
 
 function renderPagination() {
@@ -286,8 +297,11 @@ function renderConnection() {
 }
 
 function setFeedback() {
-  refreshButton.disabled = state.pending;
-  messageList.setAttribute('aria-busy', String(state.pending));
+  refreshButton.disabled = state.pending || deleteAll.pending;
+  deleteAllButton.disabled = !state.config || state.view !== 'inbox' || deleteAll.pending;
+  deleteAllStatus.hidden = !deleteAll.pending;
+  messageList.inert = deleteAll.pending;
+  messageList.setAttribute('aria-busy', String(state.pending || deleteAll.pending));
   loading.hidden = !state.pending;
 
   inboxError.hidden = !state.error;
@@ -423,7 +437,7 @@ function setInboxNotices(notice = '', error = '') {
 
 function submitSearch(kind) {
   const query = searchInput.value;
-  if (state.config && query.trim()) {
+  if (state.config && !deleteAll.pending && query.trim()) {
     setInboxNotices();
     loadPage({ kind, query }, 0, 'search');
   }
@@ -445,6 +459,10 @@ clearSearch.addEventListener('click', () => {
 });
 messageList.addEventListener('click', event => {
   const row = event.target.closest('a.message-row');
+  if (row && deleteAll.pending) {
+    event.preventDefault();
+    return;
+  }
   if (!row || event.defaultPrevented || event.button !== 0 ||
       event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
@@ -452,7 +470,7 @@ messageList.addEventListener('click', event => {
   openFromList(row.dataset.messageId);
 });
 refreshButton.addEventListener('click', () => {
-  if (state.pending) return;
+  if (refreshButton.disabled) return;
   setInboxNotices();
   loadPage(state.activeSearch, state.lastResult?.start ?? 0, 'refresh');
 });
@@ -482,6 +500,7 @@ function showView(view) {
   inboxView.hidden = view !== 'inbox';
   messageView.hidden = view !== 'message';
   headerActions.hidden = view !== 'inbox';
+  if (view !== 'inbox' && deleteAllDialog.open) deleteAllDialog.close('cancel');
 }
 
 function restoreRowFocus() {
@@ -559,6 +578,7 @@ async function openDetail(id, reloadConfig = false) {
   cancelDetail();
   showView('message');
   const generation = detail.generation;
+  const completedDeletes = deleteAll.completed;
   const controller = new AbortController();
   detail.controller = controller;
   detail.id = id;
@@ -600,7 +620,8 @@ async function openDetail(id, reloadConfig = false) {
     renderMessage(content);
     document.title = `${content.subject} — ${appTitle}`;
     messageSubject.focus();
-    state.readState.markRead(id);
+    // Content requested before a Delete all may describe a deleted message: keep the cleared key clear.
+    if (deleteAll.completed === completedDeletes) state.readState.markRead(id);
     renderReadState();
     detail.displayed = true;
     renderDetailFeedback();
@@ -618,6 +639,13 @@ async function openDetail(id, reloadConfig = false) {
 }
 
 function restoreInbox({ search, start }, startup = false) {
+  if (state.resetOnReturn) {
+    // Delete all succeeded while the detail view was shown: whatever the history entry holds, start over.
+    state.resetOnReturn = false;
+    search = null;
+    start = 0;
+    if (location.pathname === '/') history.replaceState({ view: 'inbox', search, start }, '', '/');
+  }
   if (detail.id !== null) state.pendingFocusId = detail.id;
   cancelDetail();
   detail.id = null;
@@ -801,6 +829,79 @@ unreadButton.addEventListener('click', () => {
   renderReadState();
   returnToInbox();
 });
+function deleteAllFailure(error) {
+  if (error?.code === 'MAILHOG_TIMEOUT' || error?.code === 'MAILHOG_UNAVAILABLE') {
+    return 'MailHog did not confirm the deletion. Select Refresh to check which messages remain, ' +
+      'or select Delete all to try again.';
+  }
+  if (error?.code === 'BACKEND_CHANGED') {
+    return 'MailHog backend changed. No messages were deleted. Review the inbox, then select Delete all to try again.';
+  }
+  const message = error instanceof RequestError ? error.message : deleteAllFallback;
+  return `${message === deleteAllFallback ? message : `${deleteAllFallback} ${message}`} ` +
+    'Select Delete all to try again.';
+}
+
+function applyDeleteAll(backendIdentifier) {
+  if (state.config.backendIdentifier !== backendIdentifier) {
+    // The page now shows another backend: clear only the deleted backend's markers.
+    clearReadState(backendIdentifier, () => window.localStorage);
+    setInboxNotices('All messages deleted from the previous MailHog backend.');
+    return;
+  }
+
+  deleteAll.completed += 1;
+  state.readState.clear();
+  renderReadState();
+  searchInput.value = '';
+  state.activeSearch = null;
+  state.lastResult = null;
+  state.navigationResult = null;
+  messageList.replaceChildren();
+  setInboxNotices('All messages deleted.');
+  if (state.view === 'inbox') loadPage(null, 0, 'load');
+  else state.resetOnReturn = true;
+}
+
+deleteAllButton.addEventListener('click', () => {
+  if (deleteAllButton.disabled || deleteAllDialog.open) return;
+  setInboxNotices();
+  deleteAllDialog.returnValue = '';
+  deleteAllDialog.showModal();
+});
+
+deleteAllDialog.addEventListener('close', async () => {
+  if (deleteAllDialog.returnValue !== 'confirm' || deleteAllButton.disabled) return;
+  const { backendIdentifier } = state.config;
+  deleteAll.pending = true;
+  deleteAll.backendIdentifier = backendIdentifier;
+  setInboxNotices();
+  setFeedback();
+
+  let failure = null;
+  try {
+    await deleteAllMessages(backendIdentifier);
+  } catch (error) {
+    failure = error ?? new RequestError(deleteAllFallback);
+  }
+  deleteAll.pending = false;
+  deleteAll.backendIdentifier = null;
+  const sameBackend = state.config.backendIdentifier === backendIdentifier;
+
+  if (!failure) {
+    applyDeleteAll(backendIdentifier);
+  } else if (state.view === 'inbox' && sameBackend) {
+    setInboxNotices('', deleteAllFailure(failure));
+    if (failure.code === 'BACKEND_CHANGED') {
+      loadPage(state.activeSearch, state.lastResult?.start ?? 0, 'refresh', true);
+    }
+  }
+  setFeedback();
+  if (state.view === 'inbox' && document.activeElement === document.body && !deleteAllButton.disabled) {
+    deleteAllButton.focus();
+  }
+});
+
 retryButton.addEventListener('click', () => {
   if (detail.id !== null && !detail.returning) openDetail(detail.id);
 });

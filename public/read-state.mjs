@@ -10,8 +10,19 @@ function parseReadIds(value) {
   return new Set(ids);
 }
 
+const readStateKey = backendIdentifier => `duotail-mailhog:read:v1:${backendIdentifier}`;
+
+// Removes a backend's read state when it is no longer the current backend.
+export function clearReadState(backendIdentifier, getStorage) {
+  try {
+    getStorage().removeItem(readStateKey(backendIdentifier));
+  } catch {
+    // The marker set stays; nothing else depends on it.
+  }
+}
+
 export function createReadState(backendIdentifier, getStorage) {
-  const key = `duotail-mailhog:read:v1:${backendIdentifier}`;
+  const key = readStateKey(backendIdentifier);
   let readIds = new Set();
   let storage;
   let sessionOnly = false;
@@ -76,6 +87,16 @@ export function createReadState(backendIdentifier, getStorage) {
     },
     markUnread(id) {
       mark(id, false);
+    },
+    clear() {
+      readIds = new Set();
+      if (sessionOnly) return;
+      try {
+        storage.removeItem(key);
+        persistenceError = null;
+      } catch {
+        useMemory();
+      }
     },
     sync(event) {
       if (sessionOnly || event.storageArea !== storage ||

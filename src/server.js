@@ -102,6 +102,17 @@ function createApp(config, { mailhogTimeoutMs } = {}) {
     return respondWithMailhog(response, next, signal => load(parameters, { signal }));
   });
 
+  app.all('/api/v1/messages', (request, response, next) => {
+    // Express matches non-strictly: keep the trailing-slash form and every other method at 404.
+    if (request.method !== 'DELETE' || request.path !== '/api/v1/messages') return response.sendStatus(404);
+
+    response.set('Cache-Control', 'no-store');
+    if (rejectStaleBackend(request, response, config)) return;
+    // Once sent, aborting the DELETE only makes the outcome unknown.
+    return respondWithMailhog(response, next, signal => mailhog.deleteAllMessages({ signal }),
+      response => response.status(200).set('Content-Length', '0').end(), { cancelOnClose: false });
+  });
+
   app.use(async (request, response, next) => {
     // Match the raw path to avoid Express decoding a malformed ID before validation.
     const proxy = /^\/api\/v1\/messages\/([^/]+)$/.exec(request.path);
