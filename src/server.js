@@ -114,6 +114,8 @@ function createApp(config, { mailhogTimeoutMs } = {}) {
     let id;
     try {
       id = decodeMessageId((proxy || content || download)[1]);
+      // MailHog routes on its decoded URL path, including escaped separators.
+      if (download && /[/\\]/.test(id)) throw new URIError('Invalid download message ID');
     } catch {
       return response.status(400).json({
         error: {

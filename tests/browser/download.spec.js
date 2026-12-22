@@ -7,8 +7,8 @@ const { test: base, expect } = require('@playwright/test');
 const { loadConfig } = require('../../src/config');
 const { createApp } = require('../../src/server');
 
-const ids = ['message-1@mailhog.example', 'José ✓ id/x?y#z', 'unavailable',
-  ...Array.from({ length: 9 }, (_, index) => `message-${index + 4}`)];
+const ids = ['message-1@mailhog.example', 'José ✓ id?y#z%2F', 'unavailable',
+  ...Array.from({ length: 8 }, (_, index) => `message-${index + 4}`), 'id/mime/part/1'];
 const binary = Buffer.from([0, 1, 128, 255]);
 const pathFor = id => `/message/${encodeURIComponent(id)}`;
 const downloadPath = id => `/api/v1/messages/${encodeURIComponent(id)}/download`;
@@ -93,6 +93,8 @@ const test = base.extend({
         const failure = backend.failures.get(key);
         if (failure === 'disconnect') request.socket.destroy();
         else if (failure === 'timeout') return;
+        else if (failure === 'html') response.setHeader('Content-Type', 'text/html').end('<html>Sign in</html>');
+        else if (failure === 'json') response.setHeader('Content-Type', 'application/octet-stream').end('{"error":"Unauthorized"}\n\n');
         else if (failure) response.writeHead(Number(failure)).end();
         else send();
       };
@@ -186,9 +188,24 @@ test('EB02: downloads multipart bytes and preserves viewer tabs, headers and his
 test('EB03: direct link encodes exact ID and uses safe normalized filenames', async ({ page, backend }) => {
   await open(page, backend, ids[1]);
   await save(page, 'José ✓.eml', email(ids[1]));
-  backend.filenames.set(ids[1], 'attachment; filename="../escape.exe"');
-  await save(page, 'José ✓ id_x_y#z.eml', email(ids[1]));
-  expect(downloads(backend).map(request => request.url)).toEqual([downloadPath(ids[1]), downloadPath(ids[1])]);
+  for (const header of ['attachment; filename="../escape.exe"', create('COM¹.eml'), create('LPT².eml')]) {
+    backend.filenames.set(ids[1], header);
+    await save(page, 'José ✓ id_y#z%2F.eml', email(ids[1]));
+  }
+  expect(downloads(backend).map(request => request.url)).toEqual(Array(4).fill(downloadPath(ids[1])));
+});
+
+test('EB03: decoded slash ID cannot download an individual MIME part', async ({ page, backend }) => {
+  const id = ids.at(-1);
+  await open(page, backend, id);
+  const events = [];
+  page.on('download', event => events.push(event));
+  await downloadButton(page).click();
+  await expect(alert(page)).toContainText('Message ID is invalid.');
+  await expect(subject(page)).toHaveText('Welcome 12');
+  await expect(page).toHaveURL(backend.url + pathFor(id));
+  expect(downloads(backend)).toHaveLength(0);
+  expect(events).toHaveLength(0);
 });
 
 test('EB04: availability follows successful detail display, including missing source', async ({ page, backend }) => {
@@ -227,7 +244,7 @@ test('EB05: pending download suppresses duplicates and leaves other controls usa
   expect(downloads(backend)).toHaveLength(2);
 });
 
-for (const failure of ['404', '500', 'timeout', 'disconnect', 'metadata']) {
+for (const failure of ['404', '500', 'timeout', 'disconnect', 'metadata', 'html', 'json', 'reserved']) {
   test(`EB06: ${failure} failure stays in viewer and permits another download`, async ({ page, backend }) => {
     await open(page, backend);
     await tab(page, 'Source').click();
@@ -236,6 +253,9 @@ for (const failure of ['404', '500', 'timeout', 'disconnect', 'metadata']) {
     const key = `download:${ids[0]}`;
     if (failure === 'metadata') {
       await page.route('**/download', route => route.fulfill({ status: 200, contentType: 'message/rfc822', body: 'invalid' }), { times: 1 });
+    } else if (failure === 'reserved') {
+      await page.route('**/download', route => route.fulfill({ status: 200, contentType: 'message/rfc822',
+        headers: { 'Content-Disposition': create('COM¹.eml') }, body: email(ids[0]) }), { times: 1 });
     } else backend.failures.set(key, failure);
     const before = await savedIds(page, backend.firstKey);
     await downloadButton(page).click();

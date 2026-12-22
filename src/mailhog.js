@@ -1,3 +1,5 @@
+const { isEmailDownload } = require('./download');
+
 class MailhogError extends Error {
   constructor(status, code, message, upstreamStatus) {
     super(message);
@@ -136,10 +138,11 @@ function createMailhogClient(config, { timeoutMs = 10000 } = {}) {
       accept: 'message/rfc822, application/octet-stream',
     }, async response => {
       const body = Buffer.from(await response.arrayBuffer());
-      if (!body.length) throw invalidResponse('download');
+      const contentType = response.headers.get('content-type');
+      if (!isEmailDownload(body, contentType)) throw invalidResponse('download');
       return {
         body,
-        contentType: response.headers.get('content-type'),
+        contentType,
         contentDisposition: response.headers.get('content-disposition'),
       };
     });

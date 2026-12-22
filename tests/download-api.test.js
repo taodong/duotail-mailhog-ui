@@ -109,7 +109,7 @@ test('EA03: preserves arbitrary bytes and upstream media type parameters', async
 test('EA04: encodes exact IDs, preserves prefix, ignores query and browser headers', async t => {
   const prefix = '/Tools//mailhog';
   const { app, requests } = await setup(t, undefined, { prefix: prefix + '/' });
-  for (const messageId of ['a+b%2F@example.com', 'José ✓ id/x?y#z', '雪 ?#/%\\@mailhog']) {
+  for (const messageId of ['a+b%2F@example.com', 'José ✓ id?y#z', '雪 ?#%5C@mailhog']) {
     const response = await fetch(app + route(messageId) + '?url=https://other.invalid', {
       headers: { Authorization: 'Basic secret', Cookie: 'secret=1', 'X-Forwarded-Host': 'other.invalid' },
     });
@@ -139,7 +139,8 @@ test('EA05: rejects unsupported methods, paths and invalid IDs locally', async t
     '/api/v1/messages/id/Download', '/api/v1/messages/id/mime/part/0/download', '/api/V1/messages/id/download']) {
     assert.equal((await fetch(app + path)).status, 404, path);
   }
-  for (const segment of ['%', '%GG', '%FF', '%00', '%0D', '%7F', '%ED%A0%80']) {
+  for (const segment of ['%', '%GG', '%FF', '%00', '%0D', '%7F', '%ED%A0%80', '%2F', '%5C',
+    'id%2fmime%2fpart%2f1', 'id%5cmime%5cpart%5c1', 'id%2F..%2Fother']) {
     await expectError(await fetch(app + '/api/v1/messages/' + segment + '/download'), 400, 'INVALID_MESSAGE_ID');
   }
   for (const segment of ['.', '..', '%2e', '%2e%2e']) {
@@ -182,6 +183,7 @@ test('EA08: normalizes missing and unsafe attachment filenames', async t => {
   for (const header of [null, 'attachment', 'attachment; filename="../escape.eml"',
     'attachment; filename="report.exe"', 'attachment; filename="C:drive.eml"',
     'attachment; filename="CON.eml"', 'attachment; filename="COM9.extra.eml"',
+    create('COM¹.eml'), create('LPT².extra.eml'), create('com³.EML'),
     "attachment; filename*=UTF-8''%0Aevil.eml", "attachment; filename*=UTF-8''%GG",
     "attachment; filename*=UTF-8''%E2%80%AEfile.eml", 'attachment; filename=".eml"',
     'attachment; filename="' + 'x'.repeat(241) + '.eml"']) {
@@ -189,7 +191,8 @@ test('EA08: normalizes missing and unsafe attachment filenames', async t => {
     await expectAttachment(await fetch(app + route()), plain, id + '.eml');
   }
   disposition = null;
-  for (const [messageId, filename] of [['../path?bad', '_path_bad.eml'], ['CON', '_CON.eml'], [' ... ', 'message.eml'],
+  for (const [messageId, filename] of [['..path?bad', 'path_bad.eml'], ['CON', '_CON.eml'], [' ... ', 'message.eml'],
+    ['COM³', '_COM³.eml'], ['lpt¹.extra', '_lpt¹.extra.eml'],
     ['雪'.repeat(100), '雪'.repeat(78) + '.eml']]) {
     await expectAttachment(await fetch(app + route(messageId)), plain, filename);
   }
@@ -262,4 +265,39 @@ test('EA13: MongoDB uses the native download and maildir reports upstream failur
   const maildir = await setup(t, (_, response) => response.writeHead(500).end(), { storage: 'maildir' });
   await expectError(await fetch(maildir.app + route()), 502, 'MAILHOG_HTTP_ERROR', 500);
   assert.equal(maildir.requests[0].url, route());
+});
+
+test('EA14: rejects non-email success responses while accepting valid header blocks', async t => {
+  let body;
+  let type;
+  const { app } = await setup(t, (_, response) => {
+    if (type !== null) response.setHeader('Content-Type', type);
+    response.end(body);
+  });
+  for (const [mediaType, invalidBody] of [
+    ['text/html', '<html><h1>Sign in</h1></html>'],
+    ['application/json', '{"error":"Unauthorized"}'],
+    ['application/json', plain],
+    ['application/octet-stream', '{"error":"Unauthorized"}\n\n'],
+    ['text/plain', '<html>Sign in</html>\r\n\r\n'],
+    [null, '<html>Sign in</html>'],
+    ['message/rfc822', 'Subject: Test\r\ninvalid header\r\n\r\nBody'],
+    ['message/rfc822', ' Subject: continuation without field\r\n\r\n'],
+    ['message/rfc822', 'Subject: Missing body boundary\r\n'],
+    ['message/rfc822', '\r\nBody without headers'],
+  ]) {
+    type = mediaType;
+    body = invalidBody;
+    await expectError(await fetch(app + route()), 502, 'MAILHOG_INVALID_RESPONSE');
+  }
+  for (const [mediaType, validBody] of [
+    ['message/rfc822', 'Subject: Folded\r\n continuation\r\n\r\n'],
+    ['application/octet-stream', 'X-Custom_Field: hello\n\tcontinued\n\nBody'],
+    ['text/plain; charset=iso-8859-1', 'Subject: Test\r\nX-!Field: value\r\n\r\n'],
+    [null, 'X-Optional: Test\n\n'],
+  ]) {
+    type = mediaType;
+    body = Buffer.from(validBody);
+    await expectAttachment(await fetch(app + route()), body, id + '.eml', type ?? 'message/rfc822');
+  }
 });

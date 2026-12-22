@@ -1,8 +1,39 @@
 const { create, parse } = require('content-disposition');
 
 const unsafeCharacters = /[<>:"/\\|?*\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
-const reservedDevice = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i;
+const reservedDevice = /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/i;
 const maxFilenameBytes = 240;
+
+function hasMessageHeaders(body) {
+  let start = 0;
+  let hasField = false;
+  let hasConventionalField = false;
+  while (start < body.length) {
+    const newline = body.indexOf(0x0a, start);
+    if (newline === -1) return false;
+    const end = body[newline - 1] === 0x0d ? newline - 1 : newline;
+    if (end === start) return hasConventionalField;
+
+    // Inspect only the header lines. The email, including its body, stays binary.
+    const line = body.toString('latin1', start, end);
+    if (/^[!-9;-~]+:/.test(line)) {
+      hasField = true;
+      if (/^[A-Za-z0-9][A-Za-z0-9_-]*:/.test(line)) hasConventionalField = true;
+    } else if (!hasField || !/^[ \t]/.test(line)) {
+      return false;
+    }
+    start = newline + 1;
+  }
+  return false;
+}
+
+function isEmailDownload(body, contentType) {
+  if (contentType !== null) {
+    const mediaType = contentType.split(';', 1)[0].trim().toLowerCase();
+    if (!['message/rfc822', 'application/octet-stream', 'text/plain'].includes(mediaType)) return false;
+  }
+  return hasMessageHeaders(body);
+}
 
 function isSafeFilename(name) {
   return typeof name === 'string' && name.isWellFormed() && name.length > 4 &&
@@ -51,4 +82,4 @@ function sendDownload(response, download, id) {
   }).end(download.body);
 }
 
-module.exports = { sendDownload };
+module.exports = { isEmailDownload, sendDownload };

@@ -14,7 +14,7 @@ function downloadFilename(header) {
   }
   if (!filename || filename.length <= 4 || !/\.eml$/i.test(filename) || filename !== filename.trim() ||
       /[<>:"/\\|?*\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u.test(filename) ||
-      /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(filename) ||
+      /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/i.test(filename) ||
       new TextEncoder().encode(filename).length > 240) {
     throw new RequestError(downloadFallback);
   }
