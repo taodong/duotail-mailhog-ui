@@ -750,7 +750,8 @@ downloadButton.addEventListener('click', async () => {
   }
 });
 function deleteFailure(error) {
-  if (error?.code === 'MAILHOG_TIMEOUT' || error?.code === 'MAILHOG_UNAVAILABLE') {
+  // Without a server response the DELETE may still have reached MailHog.
+  if (error?.disconnected || error?.code === 'MAILHOG_TIMEOUT' || error?.code === 'MAILHOG_UNAVAILABLE') {
     return 'MailHog did not confirm the deletion. Return to inbox to check whether the message remains, ' +
       'or select Delete to try again.';
   }
