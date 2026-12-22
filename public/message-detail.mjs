@@ -42,8 +42,10 @@ export function validateContent(content, id) {
   return content;
 }
 
-export async function fetchMessageContent(id, signal) {
-  const content = await requestJson(`/messages/${encodeURIComponent(id)}/content`, 'Unable to load message.', signal);
+export async function fetchMessageContent(id, signal, backendIdentifier) {
+  const content = await requestJson(
+    `/messages/${encodeURIComponent(id)}/content`, 'Unable to load message.', signal, backendIdentifier,
+  );
   return validateContent(content, id);
 }
 

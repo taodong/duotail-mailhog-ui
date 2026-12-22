@@ -10,8 +10,8 @@ const { createApp } = require('../../src/server');
 const ids = ['a+b%2F@example.com', 'José ✓ id/x?y#z',
   ...Array.from({ length: 28 }, (_, index) => `message-${index + 3}`)];
 
-function message(id, index) {
-  const subject = index < 2 ? 'Welcome duplicate' : index < 12 ? `Welcome ${index + 1}` : `Message ${index + 1}`;
+function message(id, index, prefix = '') {
+  const subject = prefix + (index < 2 ? 'Welcome duplicate' : index < 12 ? `Welcome ${index + 1}` : `Message ${index + 1}`);
   const headers = { Subject: [subject], From: ['alice@example.com'], To: ['bob@example.com'] };
   const type = index === 1 ? 'text/html' : index === 2 ? 'application/octet-stream' : 'text/plain';
   const body = type === 'text/html' ? '<p>Welcome</p>' : 'Hello';
@@ -43,19 +43,20 @@ async function close(server) {
 
 const test = base.extend({
   backend: async ({}, use) => {
-    const messages = ids.map(message);
+    const messages = ids.map((id, index) => message(id, index));
+    const otherMessages = ids.slice(0, 20).map((id, index) => message(id, index, 'Backend B: '));
     const backend = {
       requests: [],
       failures: new Map(),
       held: new Map(),
       hold(key) {
-        const gate = { received: false, release: null };
+        const gate = { received: false, closed: false, release: null };
         this.held.set(key, gate);
         return gate;
       },
     };
-    function handle(request, response) {
-      backend.requests.push({ method: request.method, url: request.url });
+    function handle(request, response, selectedMessages, upstream) {
+      backend.requests.push({ method: request.method, url: request.url, upstream });
       const url = new URL(request.url, 'http://localhost');
       const match = /^\/api\/v1\/messages\/([^/]+)$/.exec(url.pathname);
       let key;
@@ -63,13 +64,13 @@ const test = base.extend({
       if (match) {
         const id = decodeURIComponent(match[1]);
         key = `message:${id}`;
-        result = messages.find(item => item.ID === id) ?? null;
+        result = selectedMessages.find(item => item.ID === id) ?? null;
       } else {
         const start = Number(url.searchParams.get('start'));
         const limit = Number(url.searchParams.get('limit'));
         const query = url.searchParams.get('query');
         key = query === null ? `list:${start}:${limit}` : `search:${query}:${start}`;
-        const selected = query === null ? messages : messages.filter(item => item.Content.Headers.Subject[0].includes(query));
+        const selected = query === null ? selectedMessages : selectedMessages.filter(item => item.Content.Headers.Subject[0].includes(query));
         const items = selected.slice(start, start + limit);
         result = { total: selected.length, count: items.length, start, items };
       }
@@ -85,11 +86,12 @@ const test = base.extend({
         backend.held.delete(key);
         gate.received = true;
         gate.release = send;
+        response.once('close', () => { gate.closed = true; });
       } else send();
     }
 
-    const first = await listen(handle);
-    const second = await listen(handle);
+    const first = await listen((request, response) => handle(request, response, messages, 'first'));
+    const second = await listen((request, response) => handle(request, response, otherMessages, 'second'));
     const config = upstream => loadConfig({ MAILHOG_URL: upstream.url, PAGE_SIZE: '10' });
     let app = await listen(createApp(config(first)));
     backend.url = app.url;
@@ -468,4 +470,105 @@ test('RB17: read markers persist across browser restarts', async ({ backend }) =
     await context?.close();
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test('RB18: Refresh after a backend restart switches stores without reloading the document', async ({ page, backend }) => {
+  await page.goto(backend.url);
+  await open(page, 0);
+  await button(page, 'Back to inbox').click();
+  await expectRead(page, 0, true);
+
+  await backend.switch('second');
+  const held = backend.hold('list:0:10');
+  await button(page, 'Refresh').click();
+  await expect.poll(() => held.received).toBe(true);
+  await expect(rows(page)).toHaveCount(0);
+  await expect(page.locator('#message-count')).toHaveText('Messages: unknown');
+  held.release();
+  await expect(row(page, 0)).toContainText('Backend B');
+  await expectRead(page, 0, false);
+  await expect(page.locator('#message-count')).toHaveText('20 messages');
+
+  await open(page, 0);
+  await unread(page).click();
+  await expectRead(page, 0, false);
+  expect(await getStored(page, backend.otherKey)).toEqual([]);
+  expect(await getStored(page, backend.key)).toEqual([ids[0]]);
+
+  await backend.switch('first');
+  await button(page, 'Refresh').click();
+  await expect(page.locator('#message-count')).toHaveText('30 messages');
+  await expectRead(page, 0, true);
+  await expect(row(page, 0)).not.toContainText('Backend B');
+});
+
+test('RB19: a restart between loading configuration and requesting content selects the correct store', async ({ page, backend }) => {
+  await page.route('**/content', async route => {
+    await backend.switch('second');
+    await route.continue();
+  }, { times: 1 });
+  await page.goto(backend.url + detailPath(ids[0]));
+  await expect(unread(page)).toBeEnabled();
+  await expect(page.locator('#message-subject')).toHaveText('Backend B: Welcome duplicate');
+  expect(await getStored(page, backend.key)).toBeNull();
+  expect(await getStored(page, backend.otherKey)).toEqual([ids[0]]);
+  const detailRequests = backend.requests.filter(request => request.url.startsWith('/api/v1/'));
+  expect(detailRequests.map(request => request.upstream)).toEqual(['second']);
+});
+
+test('RB19: a restart between search and inbox count retries the entire search', async ({ page, backend }) => {
+  await page.goto(backend.url);
+  await expect(rows(page)).toHaveCount(10);
+  await page.route('**/api/v2/messages?start=0&limit=1', async route => {
+    await backend.switch('second');
+    await route.continue();
+  }, { times: 1 });
+  await search(page);
+  await expect(row(page, 0)).toContainText('Backend B');
+  await expect(page.locator('#message-count')).toHaveText('20 messages');
+  expect(backend.requests.filter(request => request.url.startsWith('/api/v2/search')).map(request => request.upstream))
+    .toEqual(['first', 'second']);
+  await open(page, 0);
+  expect(await getStored(page, backend.key)).toBeNull();
+  expect(await getStored(page, backend.otherKey)).toEqual([ids[0]]);
+});
+
+test('RB19: a repeated stale identifier reports an error and permits manual retry', async ({ page, backend }) => {
+  await page.goto(backend.url);
+  await expect(rows(page)).toHaveCount(10);
+  await backend.switch('second');
+  const backendIdentifier = backend.key.split(':').at(-1);
+  await page.route('**/config', route => route.fulfill({ json: { pageSize: 10, backendIdentifier } }));
+  const staleResponses = [];
+  page.on('response', response => {
+    if (response.status() === 409) staleResponses.push(response.url());
+  });
+  await button(page, 'Refresh').click();
+  await expect(page.locator('#inbox-error')).toContainText('MailHog backend changed');
+  expect(staleResponses).toHaveLength(2);
+  await page.unroute('**/config');
+  await button(page, 'Refresh').click();
+  await expect(row(page, 0)).toContainText('Backend B');
+  await expect(page.locator('#inbox-error')).toBeHidden();
+});
+
+test('RB20: Back cancels a pending detail request before popstate', async ({ page, backend }) => {
+  await page.goto(backend.url);
+  const held = backend.hold(`message:${ids[0]}`);
+  await row(page, 0).click();
+  await expect.poll(() => held.received).toBe(true);
+  await page.evaluate(() => {
+    const back = history.back.bind(history);
+    history.back = () => { window.completeReturn = back; };
+  });
+  await button(page, 'Back to inbox').click();
+  await expect.poll(() => held.closed).toBe(true);
+  held.release();
+  expect(await getStored(page, backend.key)).toBeNull();
+  await expect(page.locator('#message-body')).toBeHidden();
+  await expect(button(page, 'Back to inbox')).toBeFocused();
+  await expect(unread(page)).toBeDisabled();
+  await page.evaluate(() => window.completeReturn());
+  await expect(page).toHaveURL(backend.url + '/');
+  await expectRead(page, 0, false);
 });

@@ -81,8 +81,22 @@ function renderReadStateWarning() {
 }
 
 function initializeConfig(config) {
+  const previous = state.config;
   state.config = config;
+  if (previous?.backendIdentifier === config.backendIdentifier) return;
+
   state.readState = createReadState(config.backendIdentifier, () => window.localStorage);
+  if (previous) {
+    messageList.replaceChildren();
+    state.activeSearch = null;
+    state.lastResult = null;
+    state.navigationResult = null;
+    state.inboxTotal = null;
+    state.error = null;
+    state.reachable = false;
+    state.pendingFocusId = null;
+    setFeedback();
+  }
   renderReadStateWarning();
 }
 
@@ -106,7 +120,7 @@ async function fetchPage(search, start, limit, signal) {
   const operation = search ? 'search results' : 'messages';
   const fallback = `Unable to load ${operation}.`;
   const path = search ? '/api/v2/search' : '/api/v2/messages';
-  const result = await requestJson(`${path}?${query}`, fallback, signal);
+  const result = await requestJson(`${path}?${query}`, fallback, signal, state.config.backendIdentifier);
 
   if (!isObject(result) ||
       ![result.total, result.count, result.start].every(value => Number.isSafeInteger(value) && value >= 0) ||
@@ -135,7 +149,7 @@ async function fetchInboxTotal(signal) {
     validatePage(result, null, 0, 1);
     return result.total;
   } catch (error) {
-    throw new RequestError(`Unable to obtain the full inbox count. ${error.message}`, error.disconnected);
+    throw new RequestError(`Unable to obtain the full inbox count. ${error.message}`, error.disconnected, error.code);
   }
 }
 
@@ -277,7 +291,8 @@ function setFeedback() {
   renderPagination();
 }
 
-async function loadPage(search = null, start = 0, action = 'load') {
+async function loadPage(search = null, start = 0, action = 'load', reloadConfig = false) {
+  const initialStart = start;
   const generation = ++state.requestGeneration;
   const controller = new AbortController();
   if (!sameSearch(search, state.requestedSearch)) state.navigationResult = null;
@@ -291,7 +306,7 @@ async function loadPage(search = null, start = 0, action = 'load') {
   setFeedback();
 
   try {
-    if (!state.config) {
+    if (!state.config || reloadConfig) {
       const config = await loadConfig(controller.signal);
       if (generation !== state.requestGeneration) return;
       initializeConfig(config);
@@ -330,6 +345,9 @@ async function loadPage(search = null, start = 0, action = 'load') {
     }
   } catch (error) {
     if (generation !== state.requestGeneration) return;
+    if (error.code === 'BACKEND_CHANGED' && !reloadConfig) {
+      return loadPage(search, initialStart, action, true);
+    }
     state.requestedSearch = state.activeSearch;
     state.requestedStart = state.lastResult?.start ?? 0;
     state.navigationResult = state.lastResult;
@@ -461,7 +479,7 @@ function showDetailError(message, disconnected = false) {
   messageError.focus();
 }
 
-async function openDetail(id) {
+async function openDetail(id, reloadConfig = false) {
   cancelListOperation();
   cancelDetail();
   showView('message');
@@ -484,7 +502,7 @@ async function openDetail(id) {
   backButton.focus();
 
   try {
-    if (!state.config) {
+    if (!state.config || reloadConfig) {
       const config = await loadConfig(controller.signal, 'Unable to load configuration. Select Try again to retry.');
       if (generation !== detail.generation) return;
       initializeConfig(config);
@@ -499,7 +517,7 @@ async function openDetail(id) {
       }, () => {});
     }
 
-    const content = await fetchMessageContent(id, controller.signal);
+    const content = await fetchMessageContent(id, controller.signal, state.config.backendIdentifier);
     if (generation !== detail.generation) return;
     detail.content = content;
     detail.pending = false;
@@ -513,6 +531,9 @@ async function openDetail(id) {
     renderDetailFeedback();
   } catch (error) {
     if (generation !== detail.generation) return;
+    if (error.code === 'BACKEND_CHANGED' && !reloadConfig) {
+      return openDetail(id, true);
+    }
     detail.pending = false;
     showDetailError(
       error instanceof RequestError ? error.message : 'Unable to load message.',
@@ -576,8 +597,8 @@ function route(startup = false) {
 
 function returnToInbox() {
   if (detail.returning) return;
+  cancelDetail();
   detail.returning = true;
-  unreadButton.disabled = true;
   if (isObject(history.state) && history.state.view === 'message' && history.state.fromInbox === true) {
     history.back();
     return;
@@ -596,7 +617,7 @@ unreadButton.addEventListener('click', () => {
   returnToInbox();
 });
 retryButton.addEventListener('click', () => {
-  if (detail.id !== null) openDetail(detail.id);
+  if (detail.id !== null && !detail.returning) openDetail(detail.id);
 });
 window.addEventListener('popstate', () => route());
 window.addEventListener('storage', event => {

@@ -41,6 +41,18 @@ function decodeMessageId(segment) {
   return id;
 }
 
+function rejectStaleBackend(request, response, config) {
+  const expected = request.get('X-Duotail-Backend-Identifier');
+  if (expected === undefined || expected === config.backendIdentifier) return false;
+  response.status(409).json({
+    error: {
+      code: 'BACKEND_CHANGED',
+      message: 'MailHog backend changed. Retry the request.',
+    },
+  });
+  return true;
+}
+
 function createApp(config, { mailhogTimeoutMs } = {}) {
   const app = express();
   const publicDirectory = path.join(__dirname, '..', 'public');
@@ -61,6 +73,7 @@ function createApp(config, { mailhogTimeoutMs } = {}) {
     }
 
     response.set('Cache-Control', 'no-store');
+    if (rejectStaleBackend(request, response, config)) return;
 
     const queryStart = request.originalUrl.indexOf('?');
     const query = new URLSearchParams(queryStart === -1 ? '' : request.originalUrl.slice(queryStart + 1));
@@ -91,6 +104,7 @@ function createApp(config, { mailhogTimeoutMs } = {}) {
     if (request.method !== 'GET') return response.sendStatus(404);
 
     response.set('Cache-Control', 'no-store');
+    if (rejectStaleBackend(request, response, config)) return;
     let id;
     try {
       id = decodeMessageId((proxy || content)[1]);
