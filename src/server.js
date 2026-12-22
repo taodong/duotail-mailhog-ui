@@ -110,6 +110,28 @@ function createApp(config, { mailhogTimeoutMs } = {}) {
     });
   });
 
+  const indexFile = path.join(publicDirectory, 'index.html');
+  const purifyModule = path.join(path.dirname(require.resolve('dompurify')), 'purify.es.mjs');
+
+  app.use((request, response, next) => {
+    if (request.method !== 'GET' && request.method !== 'HEAD') return next();
+    if (request.path === '/vendor/purify.es.mjs') {
+      return response.type('text/javascript').sendFile(purifyModule);
+    }
+
+    // Match the raw path so a malformed ID reaches the validator.
+    const detail = /^\/message\/([^/]+)$/.exec(request.path);
+    if (!detail) return next();
+
+    response.set('Cache-Control', 'no-store');
+    try {
+      decodeMessageId(detail[1]);
+    } catch {
+      return response.status(400).type('text/plain').send('Message ID is invalid.');
+    }
+    return response.type('html').sendFile(indexFile);
+  });
+
   app.use(express.static(publicDirectory, {
     setHeaders(response, filePath) {
       if (filePath === path.join(publicDirectory, 'index.html')) {

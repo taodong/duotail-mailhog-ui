@@ -1,4 +1,6 @@
 import { summarizeMessage } from './message-summary.mjs';
+import { RequestError, isObject, requestJson } from './request.mjs';
+import { clearMessage, fetchMessageContent, messagePath, renderMessage } from './message-detail.mjs';
 
 const refreshButton = document.getElementById('refresh');
 const messageCount = document.getElementById('message-count');
@@ -19,6 +21,16 @@ const toButton = document.getElementById('search-to');
 const fromButton = document.getElementById('search-from');
 const searchTitle = document.getElementById('search-result-title');
 const searchLabels = { containing: 'Containing', to: 'To', from: 'From' };
+const headerActions = document.querySelector('.header-actions');
+const inboxView = document.getElementById('inbox-view');
+const messageView = document.getElementById('message-view');
+const backButton = document.getElementById('back-to-inbox');
+const messageLoading = document.getElementById('message-loading');
+const messageError = document.getElementById('message-error');
+const messageErrorText = document.getElementById('message-error-text');
+const retryButton = document.getElementById('retry-message');
+const messageSubject = document.getElementById('message-subject');
+const appTitle = 'Duotail MailHog Inbox';
 
 const state = {
   config: null,
@@ -32,45 +44,19 @@ const state = {
   error: null,
   requestGeneration: 0,
   requestController: null,
+  view: 'inbox',
+  reachable: false,
+  pendingFocusId: null,
 };
 
-class RequestError extends Error {
-  constructor(message, disconnected = false) {
-    super(message);
-    this.disconnected = disconnected;
-  }
-}
-
-async function requestJson(url, fallbackMessage, signal) {
-  let response;
-  try {
-    response = await fetch(url, { cache: 'no-store', signal });
-  } catch {
-    throw new RequestError(fallbackMessage, true);
-  }
-
-  let result;
-  try {
-    result = await response.json();
-  } catch (error) {
-    throw new RequestError(fallbackMessage, error instanceof TypeError);
-  }
-
-  if (!response.ok) {
-    const message = result?.error?.message;
-    const code = result?.error?.code;
-    throw new RequestError(
-      typeof message === 'string' && message.trim() ? message : fallbackMessage,
-      code === 'MAILHOG_UNAVAILABLE' || code === 'MAILHOG_TIMEOUT',
-    );
-  }
-
-  return result;
-}
-
-function isObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
+const detail = {
+  id: null,
+  content: null,
+  pending: false,
+  error: null,
+  generation: 0,
+  controller: null,
+};
 
 async function loadConfig(signal) {
   const fallback = 'Unable to load configuration. Select Refresh to try again.';
@@ -152,9 +138,7 @@ function renderRows(items) {
     const listItem = document.createElement('li');
     const row = document.createElement('a');
     row.className = 'message-row';
-    row.setAttribute('role', 'link');
-    row.tabIndex = 0;
-    row.setAttribute('aria-disabled', 'true');
+    row.href = messagePath(summary.id);
     row.dataset.messageId = summary.id;
 
     row.append(
@@ -208,6 +192,25 @@ function renderPagination() {
   if (pageRange.textContent !== range) pageRange.textContent = range;
 }
 
+function setConnection(name, text) {
+  connectionStatus.dataset.state = name;
+  connectionStatus.textContent = text;
+}
+
+function renderConnection() {
+  if (state.view === 'message' && detail.error) {
+    if (detail.error.disconnected) setConnection('disconnected', 'Disconnected');
+    else setConnection('error', 'Message unavailable');
+  } else if (state.view === 'inbox' && state.error) {
+    if (state.error.disconnected) setConnection('disconnected', 'Disconnected');
+    else setConnection('error', 'Inbox unavailable');
+  } else if (state.reachable) {
+    setConnection('unavailable', 'Live updates unavailable');
+  } else {
+    setConnection('connecting', 'Connecting');
+  }
+}
+
 function setFeedback() {
   refreshButton.disabled = state.pending;
   messageList.setAttribute('aria-busy', String(state.pending));
@@ -222,16 +225,7 @@ function setFeedback() {
     ? 'Messages: unknown'
     : knownCount + (state.error ? ' (stale)' : '');
 
-  if (state.error) {
-    connectionStatus.dataset.state = state.error.disconnected ? 'disconnected' : 'error';
-    connectionStatus.textContent = state.error.disconnected ? 'Disconnected' : 'Inbox unavailable';
-  } else if (state.lastResult) {
-    connectionStatus.dataset.state = 'unavailable';
-    connectionStatus.textContent = 'Live updates unavailable';
-  } else {
-    connectionStatus.dataset.state = 'connecting';
-    connectionStatus.textContent = 'Connecting';
-  }
+  renderConnection();
 
   emptyState.hidden = !state.lastResult || state.lastResult.count !== 0;
   const matchTotal = state.lastResult?.total;
@@ -294,6 +288,10 @@ async function loadPage(search = null, start = 0, action = 'load') {
     state.lastResult = result;
     state.inboxTotal = inboxTotal;
     state.error = null;
+    state.reachable = true;
+    if (state.view === 'inbox' && location.pathname === '/') {
+      history.replaceState({ view: 'inbox', search, start: result.start }, '', '/');
+    }
   } catch (error) {
     if (generation !== state.requestGeneration) return;
     state.requestedSearch = state.activeSearch;
@@ -320,8 +318,21 @@ async function loadPage(search = null, start = 0, action = 'load') {
       state.pending = false;
       state.requestController = null;
       setFeedback();
+      restoreRowFocus();
     }
   }
+}
+
+function cancelListOperation() {
+  if (!state.pending) return;
+  state.requestGeneration += 1;
+  state.requestController?.abort();
+  state.requestController = null;
+  state.pending = false;
+  state.requestedSearch = state.activeSearch;
+  state.requestedStart = state.lastResult?.start ?? 0;
+  state.navigationResult = state.lastResult;
+  setFeedback();
 }
 
 function submitSearch(kind) {
@@ -342,6 +353,13 @@ clearSearch.addEventListener('click', () => {
   searchInput.focus();
   loadPage(null, 0, 'clear');
 });
+messageList.addEventListener('click', event => {
+  const row = event.target.closest('a.message-row');
+  if (!row || event.defaultPrevented || event.button !== 0 ||
+      event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  openFromList(row.dataset.messageId);
+});
 refreshButton.addEventListener('click', () => {
   if (!state.pending) loadPage(state.activeSearch, state.lastResult?.start ?? 0, 'refresh');
 });
@@ -351,4 +369,174 @@ previousButton.addEventListener('click', () => {
 nextButton.addEventListener('click', () => {
   if (canGoNext()) loadPage(state.requestedSearch, state.requestedStart + state.config.pageSize);
 });
-loadPage();
+
+// Navigation between the inbox and the detail view.
+
+function validInboxState(value) {
+  const start = isObject(value) && Number.isSafeInteger(value.start) && value.start >= 0 ? value.start : 0;
+  const search = isObject(value) ? value.search : null;
+  const validSearch = isObject(search) && Object.hasOwn(searchLabels, search.kind) &&
+    typeof search.query === 'string' && search.query.trim() !== '';
+  return { search: validSearch ? { kind: search.kind, query: search.query } : null, start };
+}
+
+function showView(view) {
+  state.view = view;
+  inboxView.hidden = view !== 'inbox';
+  messageView.hidden = view !== 'message';
+  headerActions.hidden = view !== 'inbox';
+}
+
+function restoreRowFocus() {
+  const id = state.pendingFocusId;
+  if (id === null || state.view !== 'inbox' || state.pending) return;
+  const active = document.activeElement;
+  if (active && active !== document.body && active.isConnected) {
+    state.pendingFocusId = null;
+    return;
+  }
+  state.pendingFocusId = null;
+  const rows = [...messageList.querySelectorAll('a.message-row')];
+  (rows.find(row => row.dataset.messageId === id) ?? rows[0] ?? searchInput).focus();
+}
+
+function renderDetailFeedback() {
+  messageLoading.hidden = !detail.pending;
+  messageError.hidden = !detail.error;
+  messageErrorText.textContent = detail.error?.message ?? '';
+  setFeedback();
+}
+
+function cancelDetail() {
+  detail.generation += 1;
+  detail.controller?.abort();
+  detail.controller = null;
+  detail.pending = false;
+}
+
+function showDetailError(message, disconnected = false) {
+  detail.error = { message, disconnected };
+  renderDetailFeedback();
+  document.title = `Message — ${appTitle}`;
+  messageError.focus();
+}
+
+async function openDetail(id) {
+  cancelListOperation();
+  cancelDetail();
+  showView('message');
+  const generation = detail.generation;
+  const controller = new AbortController();
+  detail.controller = controller;
+  detail.id = id;
+  detail.content = null;
+  detail.error = null;
+  clearMessage();
+  document.title = `Message — ${appTitle}`;
+
+  if (id === null) {
+    showDetailError('Message ID is invalid.');
+    return;
+  }
+
+  detail.pending = true;
+  renderDetailFeedback();
+  backButton.focus();
+
+  if (state.inboxTotal === null) {
+    fetchInboxTotal(controller.signal).then(total => {
+      if (generation !== detail.generation) return;
+      state.inboxTotal = total;
+      state.reachable = true;
+      renderDetailFeedback();
+    }, () => {});
+  }
+
+  try {
+    const content = await fetchMessageContent(id, controller.signal);
+    if (generation !== detail.generation) return;
+    detail.content = content;
+    detail.pending = false;
+    state.reachable = true;
+    renderMessage(content);
+    renderDetailFeedback();
+    document.title = `${content.subject} — ${appTitle}`;
+    messageSubject.focus();
+    // Detail display success point: Task 08 marks the message read here.
+  } catch (error) {
+    if (generation !== detail.generation) return;
+    detail.pending = false;
+    showDetailError(
+      error instanceof RequestError ? error.message : 'Unable to load message.',
+      Boolean(error?.disconnected),
+    );
+  }
+}
+
+function restoreInbox({ search, start }, startup = false) {
+  if (detail.id !== null) state.pendingFocusId = detail.id;
+  cancelDetail();
+  detail.id = null;
+  detail.content = null;
+  detail.error = null;
+  clearMessage();
+  showView('inbox');
+  document.title = appTitle;
+  searchInput.value = search?.query ?? '';
+  setFeedback();
+
+  const sameView = Boolean(state.lastResult) && sameSearch(state.activeSearch, search);
+  // Focus the visible row now. restoreRowFocus() focuses it again after the refresh replaces it.
+  const row = [...messageList.querySelectorAll('a.message-row')]
+    .find(item => item.dataset.messageId === state.pendingFocusId);
+  if (sameView && row) row.focus();
+  loadPage(search, start, !startup && sameView ? 'refresh' : 'load');
+}
+
+function openFromList(id) {
+  history.replaceState({
+    view: 'inbox',
+    search: state.activeSearch,
+    start: state.lastResult?.start ?? 0,
+  }, '', '/');
+  history.pushState({ view: 'message', id, fromInbox: true }, '', messagePath(id));
+  openDetail(id);
+}
+
+function route(startup = false) {
+  const match = /^\/message\/([^/]+)$/.exec(location.pathname);
+  if (match) {
+    let id = null;
+    try {
+      id = decodeURIComponent(match[1]);
+    } catch {
+      // Shown as an invalid ID below.
+    }
+    if (!isObject(history.state) || history.state.view !== 'message') {
+      history.replaceState({ view: 'message', id, fromInbox: false }, '', location.href);
+    }
+    openDetail(id);
+    return;
+  }
+
+  const saved = validInboxState(history.state?.view === 'inbox' ? history.state : null);
+  if (startup || location.pathname !== '/') {
+    history.replaceState({ view: 'inbox', ...saved }, '', '/');
+  }
+  restoreInbox(saved, startup);
+}
+
+backButton.addEventListener('click', () => {
+  if (isObject(history.state) && history.state.view === 'message' && history.state.fromInbox === true) {
+    history.back();
+    return;
+  }
+  const first = { search: null, start: 0 };
+  history.pushState({ view: 'inbox', ...first }, '', '/');
+  restoreInbox(first);
+});
+retryButton.addEventListener('click', () => {
+  if (detail.id !== null) openDetail(detail.id);
+});
+window.addEventListener('popstate', () => route());
+route(true);

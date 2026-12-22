@@ -327,8 +327,7 @@ test('I11: makes each complete row keyboard focusable and retains exact IDs', as
   await expect(rows(page).first()).toHaveAttribute('data-message-id', ids[0]);
   await expect(rows(page).first()).toHaveCSS('outline-style', 'solid');
   await expect(rows(page).first()).toHaveAccessibleName(/Subject: Message 1.*Time:.*From: alice@example.com.*To: bob@example.com/);
-  await page.keyboard.press('Enter');
-  await expect(page).toHaveURL(`${backend.url}/`);
+  await expect(rows(page).first()).toHaveAttribute('href', `/message/${encodeURIComponent(ids[0])}`);
   await page.keyboard.press('Tab');
   await expect(rows(page).nth(1)).toBeFocused();
   await expect(rows(page).nth(1)).toHaveAttribute('data-message-id', ids[1]);

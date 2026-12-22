@@ -113,6 +113,11 @@ function receivedDate(value) {
   return date;
 }
 
+export function formatReceivedTime(value) {
+  const date = receivedDate(value);
+  return date ? receivedTimeFormat.format(date) : '(Unknown time)';
+}
+
 export function summarizeMessage(item) {
   const headers = item.Content?.Headers;
   const envelopeRecipients = Array.isArray(item.To)
