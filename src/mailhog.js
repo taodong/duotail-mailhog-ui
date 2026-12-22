@@ -160,7 +160,18 @@ function createMailhogClient(config, { timeoutMs = 10000 } = {}) {
     });
   }
 
-  return { listMessages, searchMessages, getMessage, downloadMessage, deleteMessage };
+  function deleteAllMessages({ signal } = {}) {
+    return request('/api/v1/messages', undefined, {
+      signal,
+      kind: 'delete-all',
+      accept: 'application/json',
+      method: 'DELETE',
+    }, async response => {
+      await response.body?.cancel().catch(() => {});
+    });
+  }
+
+  return { listMessages, searchMessages, getMessage, downloadMessage, deleteMessage, deleteAllMessages };
 }
 
 module.exports = { createMailhogClient, MailhogError };

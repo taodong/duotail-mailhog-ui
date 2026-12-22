@@ -414,3 +414,19 @@ test('DB13: a deletion that completes after a backend change reports it without 
   expect(await page.evaluate(() => localStorage.getItem('duotail-mailhog:read:v1:backend-b'))).toBeNull();
   expect(backend.store.A.map(item => item.ID)).toEqual([idFor(1), idFor(2)]);
 });
+
+test('DB14: a dropped browser connection after sending reports an unconfirmed deletion', async ({ page, backend }) => {
+  await openRow(page, backend, 0);
+  await page.route('**/api/v1/messages/*', async route => {
+    if (route.request().method() !== 'DELETE') return route.continue();
+    await route.fetch();
+    await route.abort('connectionreset');
+  });
+  await deleteButton(page).click();
+  await expect(deleteError(page)).toHaveText(
+    'MailHog did not confirm the deletion. Return to inbox to check whether the message remains, or select Delete to try again.');
+  await expect(page).toHaveURL(backend.url + pathFor(idFor(0)));
+  expect(backend.store.A.map(item => item.ID)).toEqual([idFor(1), idFor(2)]);
+  await button(page, 'Back to inbox').click();
+  await expect(rows(page)).toHaveCount(2);
+});

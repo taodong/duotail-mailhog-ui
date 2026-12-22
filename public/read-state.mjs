@@ -10,12 +10,25 @@ function parseReadIds(value) {
   return new Set(ids);
 }
 
+const readStateKey = backendIdentifier => `duotail-mailhog:read:v1:${backendIdentifier}`;
+
+// Removes a backend's read state when it is no longer the current backend.
+export function clearReadState(backendIdentifier, getStorage) {
+  try {
+    getStorage().removeItem(readStateKey(backendIdentifier));
+  } catch {
+    // The marker set stays; nothing else depends on it.
+  }
+}
+
 export function createReadState(backendIdentifier, getStorage) {
-  const key = `duotail-mailhog:read:v1:${backendIdentifier}`;
+  const key = readStateKey(backendIdentifier);
   let readIds = new Set();
   let storage;
   let sessionOnly = false;
   let persistenceError = null;
+  // Counts removals of the key, here or in another tab, so late detail responses can tell.
+  let clears = 0;
 
   function useMemory() {
     sessionOnly = true;
@@ -68,6 +81,9 @@ export function createReadState(backendIdentifier, getStorage) {
     get persistenceError() {
       return persistenceError;
     },
+    get clears() {
+      return clears;
+    },
     isRead(id) {
       return readIds.has(id);
     },
@@ -77,9 +93,23 @@ export function createReadState(backendIdentifier, getStorage) {
     markUnread(id) {
       mark(id, false);
     },
+    clear() {
+      readIds = new Set();
+      clears += 1;
+      if (sessionOnly) return;
+      try {
+        // Removing an absent key fires no storage event; write first so other tabs always see the removal.
+        storage.setItem(key, '[]');
+        storage.removeItem(key);
+        persistenceError = null;
+      } catch {
+        useMemory();
+      }
+    },
     sync(event) {
       if (sessionOnly || event.storageArea !== storage ||
           (event.key !== key && event.key !== null)) return false;
+      if (event.key === null || event.newValue === null) clears += 1;
       loadSnapshot();
       return true;
     },

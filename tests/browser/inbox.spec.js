@@ -350,7 +350,8 @@ test('I12: renders decoded HTML-like header content as text', async ({ page, bac
 test('I13: shows available inbox and search controls', async ({ page, backend }) => {
   await page.goto(backend.url);
   await expect(refresh(page)).toBeEnabled();
-  for (const name of ['Delete all', 'Clear search', 'Previous']) {
+  await expect(page.getByRole('button', { name: 'Delete all' })).toBeEnabled();
+  for (const name of ['Clear search', 'Previous']) {
     const button = page.getByRole('button', { name });
     await expect(button).toBeVisible();
     await expect(button).toBeDisabled();

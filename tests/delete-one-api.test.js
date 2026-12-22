@@ -113,7 +113,8 @@ test('DA04: DELETE is limited to the single-message route', async t => {
   const { app, requests } = await setup(t, (request, response) => {
     response.setHeader('Content-Type', 'application/json').end(JSON.stringify(message));
   });
-  for (const path of ['/api/v1/messages', '/api/v1/messages/', route() + '/', route() + '/download',
+  // DELETE /api/v1/messages is Delete all (tests/delete-all-api.test.js).
+  for (const path of ['/api/v1/messages/', route() + '/', route() + '/download',
     `/messages/${encodeURIComponent(id)}/content`, '/api/V1/messages/id']) {
     assert.equal((await remove(app, path)).status, 404, path);
   }

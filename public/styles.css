@@ -179,6 +179,34 @@ main { padding: 1rem 1.5rem; }
   border: 1px solid #ebc1c1;
 }
 
+.confirm-dialog {
+  width: min(32rem, calc(100vw - 2rem));
+  max-width: calc(100vw - 2rem);
+  border: 1px solid var(--border);
+  border-radius: .5rem;
+  padding: 1.25rem;
+  color: inherit;
+}
+
+.confirm-dialog::backdrop { background: rgb(32 43 56 / 45%); }
+.confirm-dialog h2 { margin: 0 0 .75rem; font-size: 1.25rem; }
+.confirm-dialog p { margin: 0 0 1.25rem; }
+
+.dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: .5rem;
+}
+
+.danger-button:enabled {
+  color: #fff;
+  background: #b42318;
+  border-color: #b42318;
+}
+
+.danger-button:enabled:hover { background: #8f1c13; }
+
 #read-state-warning {
   background: #fff8e6;
   border: 1px solid #ecd9a5;

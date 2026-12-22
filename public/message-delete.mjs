@@ -11,3 +11,13 @@ export async function deleteMessage(id, backendIdentifier) {
   if (response.status !== 200) throw await readResponseError(response, deleteFallback);
   await response.body?.cancel().catch(() => {});
 }
+
+export const deleteAllFallback = 'Unable to delete all messages.';
+
+// Never aborted, for the same reason as deleteMessage.
+export async function deleteAllMessages(backendIdentifier) {
+  const response = await fetchResponse('/api/v1/messages', deleteAllFallback, undefined, backendIdentifier,
+    'error', 'DELETE');
+  if (response.status !== 200) throw await readResponseError(response, deleteAllFallback);
+  await response.body?.cancel().catch(() => {});
+}
