@@ -188,11 +188,17 @@ test('C06: correctly differentiates plain, HTML, mixed, missing, empty and attac
     ['Content-Type: application/octet-stream\r\n\r\nabc', absent, absent],
     ['Content-Type: text/plain\r\nContent-Disposition: attachment\r\n\r\nfile', absent, absent],
     [multipart('alternative', 'alt', ['Content-Type: text/plain\r\n', htmlSource]), available('<p>Hello</p>'), available('')],
+    [multipart('report', 'rep', ['Content-Type: message/delivery-status\r\n\r\nStatus: 5.0.0']), absent, null],
   ];
   for (const [raw, html, text] of cases) {
     const result = await buildMessageContent(message(raw));
     assert.deepEqual(result.html, html, raw);
-    assert.deepEqual(result.text, text, raw);
+    if (text) {
+      assert.deepEqual(result.text, text, raw);
+    } else {
+      assert.equal(result.text.status, 'available', raw);
+      assert.match(result.text.value, /Status: 5\.0\.0/, raw);
+    }
   }
 });
 
@@ -270,8 +276,9 @@ test('C10: nested multipart alternatives and repeated CID references', async () 
 });
 
 test('C11: validates declared raster signatures, rejects ambiguity and excludes unsupported content', async () => {
+  const referencing = 'Content-Type: text/html\r\n\r\n<img src="cid:valid"><img src="CID:dupl%69cate">';
   const raw = multipart('related', 'related', [
-    htmlSource,
+    referencing,
     imagePart('valid'),
     imagePart('duplicate'), imagePart('duplicate'),
     imagePart('svg', 'image/svg+xml', Buffer.from('<svg/>').toString('base64')),
@@ -286,7 +293,18 @@ test('C11: validates declared raster signatures, rejects ambiguity and excludes 
   ]);
   const result = await buildMessageContent(message(raw));
   assert.deepEqual(result.inlineImages.map(image => image.cid), ['valid', 'gif', 'jpeg', 'webp']);
-  assert.ok(result.warnings.some(warning => warning.code === 'INLINE_IMAGE_UNAVAILABLE'));
+  assert.deepEqual(result.warnings.filter(warning => warning.code === 'INLINE_IMAGE_UNAVAILABLE').length, 1);
+
+  // Rejected CIDs that the HTML does not reference, such as ordinary attachments, produce no warning.
+  const unreferenced = multipart('mixed', 'mixed', [
+    'Content-Type: text/html\r\n\r\n<img src="cid:valid">',
+    imagePart('valid'),
+    imagePart('report', 'application/pdf', Buffer.from('%PDF').toString('base64')),
+    imagePart('mismatch', 'image/jpeg'),
+  ]);
+  const quiet = await buildMessageContent(message(unreferenced));
+  assert.deepEqual(quiet.inlineImages.map(image => image.cid), ['valid']);
+  assert.deepEqual(quiet.warnings, []);
 });
 
 test('C14: reconstructs structured encoded HTML and plain text and ignores injected headers', async () => {

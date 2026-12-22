@@ -132,9 +132,11 @@ function inspectBodyParts(source) {
       if (part.type !== 'node') return;
       emptyMultipartNodes.delete(part.parentNode);
       if (part.multipart || /^multipart\//i.test(part.contentType)) emptyMultipartNodes.add(part);
-      if (['text/plain', 'text/html'].includes(part.contentType) &&
+      // MailParser decodes inline delivery-status parts into its plain-text body.
+      const type = part.contentType === 'message/delivery-status' ? 'text/plain' : part.contentType;
+      if (['text/plain', 'text/html'].includes(type) &&
           (!part.disposition || part.disposition === 'inline')) {
-        types.add(part.contentType);
+        types.add(type);
       }
     });
     splitter.once('error', reject);
@@ -173,7 +175,20 @@ function validImage(type, bytes) {
   }
 }
 
-function inlineImageData(attachments, warnings) {
+function referencedCids(html) {
+  const references = new Set();
+  if (typeof html !== 'string') return references;
+  for (const [, reference] of html.matchAll(/cid:([^\s"'<>()]+)/gi)) {
+    try {
+      references.add(decodeURIComponent(reference));
+    } catch {
+      // A malformed reference cannot resolve to an image.
+    }
+  }
+  return references;
+}
+
+function inlineImageData(attachments, warnings, html) {
   const images = new Map();
   const seen = new Set();
   const rejected = new Set();
@@ -198,7 +213,8 @@ function inlineImageData(attachments, warnings) {
     }
     images.set(cid, { cid, dataUrl: 'data:' + type + ';base64,' + attachment.content.toString('base64') });
   }
-  if (rejected.size) {
+  const references = referencedCids(html);
+  if ([...rejected].some(cid => references.has(cid))) {
     warnings.push({
       code: 'INLINE_IMAGE_UNAVAILABLE',
       message: 'One or more inline images could not be validated.',
@@ -235,8 +251,8 @@ async function buildMessageContent(message, { parse = simpleParser } = {}) {
       const bodyParts = await inspectBodyParts(source.value);
       parsed = await parse(source.value, parserOptions);
       const incomplete = bodyParts.incomplete || reconstructed?.incomplete;
-      inlineImages = inlineImageData(parsed.attachments, warnings);
       html = bodyResult(parsed.html, bodyParts.types.has('text/html'), incomplete);
+      inlineImages = inlineImageData(parsed.attachments, warnings, html.value);
       text = bodyResult(parsed.text, bodyParts.types.has('text/plain'), incomplete);
     } catch {
       warnings.push({ code: 'MIME_PARSE_FAILED', message: 'Message body could not be decoded.' });
