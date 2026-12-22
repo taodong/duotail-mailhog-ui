@@ -54,7 +54,7 @@ function paginateMaildir(result, parameters) {
 }
 
 function createMailhogClient(config, { timeoutMs = 10000 } = {}) {
-  async function request(path, parameters, { signal, kind = 'inbox', accept }, readBody) {
+  async function request(path, parameters, { signal, kind = 'inbox', accept, method = 'GET' }, readBody) {
     const url = new URL(config.mailhogUrl + path);
     url.search = new URLSearchParams(parameters).toString();
 
@@ -64,7 +64,7 @@ function createMailhogClient(config, { timeoutMs = 10000 } = {}) {
 
     try {
       const response = await fetch(url, {
-        method: 'GET',
+        method,
         headers: { Accept: accept },
         redirect: 'manual',
         signal: requestSignal,
@@ -72,7 +72,7 @@ function createMailhogClient(config, { timeoutMs = 10000 } = {}) {
 
       if (response.status !== 200) {
         await response.body?.cancel().catch(() => {});
-        if (['message', 'download'].includes(kind) && response.status === 404) {
+        if (['message', 'download', 'delete'].includes(kind) && response.status === 404) {
           throw new MailhogError(404, 'MAILHOG_MESSAGE_NOT_FOUND', 'MailHog message was not found.', 404);
         }
         throw new MailhogError(
@@ -148,7 +148,19 @@ function createMailhogClient(config, { timeoutMs = 10000 } = {}) {
     });
   }
 
-  return { listMessages, searchMessages, getMessage, downloadMessage };
+  function deleteMessage(id, { signal } = {}) {
+    return request('/api/v1/messages/' + encodeURIComponent(id), undefined, {
+      signal,
+      kind: 'delete',
+      accept: 'application/json',
+      method: 'DELETE',
+    }, async response => {
+      // MailHog replies 200 with no body; its text/json media type carries nothing.
+      await response.body?.cancel().catch(() => {});
+    });
+  }
+
+  return { listMessages, searchMessages, getMessage, downloadMessage, deleteMessage };
 }
 
 module.exports = { createMailhogClient, MailhogError };
