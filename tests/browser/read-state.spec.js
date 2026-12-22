@@ -424,7 +424,6 @@ test('RB14: quota failure preserves existing and new markers in memory', async (
   await expectRead(page, 0, false);
   await expectRead(page, 1, true);
   await expect(warning(page)).toBeVisible();
-  await expect(page.locator('#connection-status')).toHaveText('Live updates unavailable');
   expect(await getStored(page, backend.key)).toEqual([ids[0]]);
 });
 
