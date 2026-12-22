@@ -34,7 +34,6 @@ async function setup(t, handler = (request, response) => json(response), options
   });
   const config = loadConfig({
     MAILHOG_URL: upstream + (options.prefix ?? ''),
-    MAILHOG_STORAGE: options.storage ?? 'memory',
     PAGE_SIZE: '10',
   });
   const url = await listen(t, createApp(config, { mailhogTimeoutMs: options.timeout }));
@@ -151,26 +150,4 @@ test('A11: cancels the upstream search when the downstream request is aborted', 
   controller.abort();
   await aborted;
   await upstreamClosed;
-});
-
-test('A12: preserves MongoDB regex queries and surfaces regex failures', async t => {
-  const { url, requests } = await setup(t, (request, response) => {
-    const query = new URL(request.url, 'http://localhost').searchParams.get('query');
-    if (query === '[') request.socket.destroy();
-    else json(response);
-  }, { storage: 'mongodb' });
-  const query = 'alice\\+test.*@example\\.com';
-  const response = await fetch(searchUrl(url, query));
-  assert.deepEqual(await response.json(), result);
-  assert.equal(requests[0].url.searchParams.get('query'), query);
-  await expectError(await fetch(searchUrl(url, '[')), 502, 'MAILHOG_UNAVAILABLE');
-});
-
-test('A13: reports unavailable maildir search while keeping inbox access', async t => {
-  const { url, requests } = await setup(t, undefined, { storage: 'maildir' });
-  await expectError(await fetch(searchUrl(url)), 501, 'MAILHOG_SEARCH_UNSUPPORTED');
-  assert.equal(requests.length, 0);
-  const response = await fetch(`${url}/api/v2/messages?start=0&limit=1`);
-  assert.deepEqual(await response.json(), { ...result, total: 1, start: 0 });
-  assert.equal(requests[0].url.pathname, '/api/v2/messages');
 });

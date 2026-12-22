@@ -165,11 +165,21 @@ test('S10: restart applies a different backend URL and page size', { timeout: 15
     ...baseEnv,
     MAILHOG_URL: 'http://mailhog.internal:8025/mailhog/',
     PAGE_SIZE: '50',
-    MAILHOG_STORAGE: 'maildir',
   });
   const updated = await (await fetch(second.url + '/config')).json();
   assert.equal(updated.pageSize, 50);
   assert.notEqual(updated.backendIdentifier, original.backendIdentifier);
+});
+
+test('S11: fails startup when MAILHOG_STORAGE is set', async () => {
+  await assert.rejects(execute(process.execPath, [serverEntry], {
+    env: cliEnvironment({ MAILHOG_STORAGE: 'memory' }),
+    timeout: 5000,
+  }), (error) => {
+    assert.equal(error.code, 1);
+    assert.match(error.stderr, /Unable to start Duotail MailHog Inbox: MAILHOG_STORAGE is no longer supported/);
+    return true;
+  });
 });
 
 function rawRequest(url, requestPath, method = 'GET') {

@@ -47,7 +47,7 @@ async function setup(t, handler = (_, response) => send(response), options = {})
     requests.push({ method: request.method, url: request.url, headers: request.headers });
     handler(request, response);
   });
-  const config = loadConfig({ MAILHOG_URL: upstream + (options.prefix ?? ''), MAILHOG_STORAGE: options.storage ?? 'memory' });
+  const config = loadConfig({ MAILHOG_URL: upstream + (options.prefix ?? '') });
   const app = await listen(t, createApp(config, { mailhogTimeoutMs: options.timeout }));
   return { app, requests, config };
 }
@@ -257,14 +257,6 @@ test('EA12: cancels an upstream body when the downstream client disconnects', { 
   controller.abort();
   await assert.rejects(pending, { name: 'AbortError' });
   await upstreamClosed;
-});
-
-test('EA13: MongoDB uses the native download and maildir reports upstream failure', async t => {
-  const mongo = await setup(t, undefined, { storage: 'mongodb' });
-  await expectAttachment(await fetch(mongo.app + route()), plain, id + '.eml');
-  const maildir = await setup(t, (_, response) => response.writeHead(500).end(), { storage: 'maildir' });
-  await expectError(await fetch(maildir.app + route()), 502, 'MAILHOG_HTTP_ERROR', 500);
-  assert.equal(maildir.requests[0].url, route());
 });
 
 test('EA14: rejects non-email success responses while accepting valid header blocks', async t => {

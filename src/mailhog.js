@@ -32,27 +32,6 @@ function validateMessages(result, kind) {
   return result;
 }
 
-function positiveInteger(value, fallback) {
-  const number = Number(value);
-  return /^\+?\d+$/.test(value) && Number.isSafeInteger(number) && number > 0 ? number : fallback;
-}
-
-function receivedTime(message) {
-  const time = typeof message.Created === 'string' ? Date.parse(message.Created) : NaN;
-  return Number.isFinite(time) ? time : -Infinity;
-}
-
-function paginateMaildir(result, parameters) {
-  const start = positiveInteger(parameters.get('start'), 0);
-  const limit = Math.min(positiveInteger(parameters.get('limit'), 50), 250);
-  const sorted = result.items.slice().sort((first, second) => {
-    const difference = receivedTime(second) - receivedTime(first);
-    return difference || first.ID.localeCompare(second.ID);
-  });
-  const items = sorted.slice(start, start + limit);
-  return { ...result, total: sorted.length, count: items.length, start, items };
-}
-
 function createMailhogClient(config, { timeoutMs = 10000 } = {}) {
   async function request(path, parameters, { signal, kind = 'inbox', accept, method = 'GET' }, readBody) {
     const url = new URL(config.mailhogUrl + path);
@@ -108,15 +87,10 @@ function createMailhogClient(config, { timeoutMs = 10000 } = {}) {
   }
 
   async function listMessages(parameters, { signal } = {}) {
-    const result = validateMessages(await requestJson('/api/v2/messages', parameters, { signal }));
-    if (config.mailhogStorage === 'maildir') return paginateMaildir(result, new URLSearchParams(parameters));
-    return result;
+    return validateMessages(await requestJson('/api/v2/messages', parameters, { signal }));
   }
 
   async function searchMessages(parameters, { signal } = {}) {
-    if (config.mailhogStorage === 'maildir') {
-      throw new MailhogError(501, 'MAILHOG_SEARCH_UNSUPPORTED', 'Search is unavailable for maildir storage.');
-    }
     return validateMessages(await requestJson('/api/v2/search', parameters, { signal, kind: 'search' }), 'search');
   }
 

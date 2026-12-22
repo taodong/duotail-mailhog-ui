@@ -10,7 +10,6 @@ test('C01: uses documented defaults', () => {
     pageSize: 25,
     port: 3000,
     host: '0.0.0.0',
-    mailhogStorage: 'memory',
     backendIdentifier: createHash('sha256').update(mailhogUrl).digest('hex'),
   });
 });
@@ -21,14 +20,12 @@ test('C02: applies all configuration overrides and trims whitespace', () => {
     PAGE_SIZE: ' 50 ',
     PORT: ' 3100 ',
     HOST: ' 127.0.0.1 ',
-    MAILHOG_STORAGE: ' maildir ',
   });
 
   assert.equal(config.mailhogUrl, 'https://mailhog.example:8025/mailhog');
   assert.equal(config.pageSize, 50);
   assert.equal(config.port, 3100);
   assert.equal(config.host, '127.0.0.1');
-  assert.equal(config.mailhogStorage, 'maildir');
 });
 
 test('C03: accepts page size boundaries', () => {
@@ -67,15 +64,10 @@ test('C08: rejects malformed bind addresses', () => {
   }
 });
 
-test('C09: accepts supported storage modes', () => {
-  for (const value of ['memory', 'mongodb', 'maildir']) {
-    assert.equal(loadConfig({ MAILHOG_STORAGE: value }).mailhogStorage, value);
-  }
-});
-
-test('C10: rejects unsupported storage modes', () => {
-  for (const value of ['', 'redis', 'Memory']) {
-    assert.throws(() => loadConfig({ MAILHOG_STORAGE: value }), /MAILHOG_STORAGE/, value);
+test('C09: rejects MAILHOG_STORAGE whatever its value', () => {
+  const message = "MAILHOG_STORAGE is no longer supported. Duotail supports MailHog's memory storage only; remove the setting.";
+  for (const value of ['memory', 'maildir', 'mongodb', ' memory ', '']) {
+    assert.throws(() => loadConfig({ MAILHOG_STORAGE: value }), { message }, JSON.stringify(value));
   }
 });
 
@@ -129,7 +121,7 @@ test('C14: distinct upstream locations have distinct identifiers', () => {
 
 test('C15: unrelated settings do not change the backend identifier', () => {
   const original = loadConfig({});
-  const changed = loadConfig({ PAGE_SIZE: '50', PORT: '3100', HOST: '::1', MAILHOG_STORAGE: 'maildir' });
+  const changed = loadConfig({ PAGE_SIZE: '50', PORT: '3100', HOST: '::1' });
   assert.equal(changed.backendIdentifier, original.backendIdentifier);
 });
 
