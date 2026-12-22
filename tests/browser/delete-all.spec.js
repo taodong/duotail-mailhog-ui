@@ -387,6 +387,76 @@ test('DAB12: a detail that started before Delete all succeeded does not mark it 
   await until(async () => (await saved(page, backend.firstKey)) === JSON.stringify([idFor(1)]));
 });
 
+test('DAB12b: a late detail in another tab does not mark it read after Delete all', async ({ page, context, backend }) => {
+  await page.goto(backend.url);
+  await expect(rows(page)).toHaveCount(3);
+  const other = await context.newPage();
+  await other.goto(backend.url);
+  await expect(other.locator('a.message-row')).toHaveCount(3);
+  const detail = backend.hold(`message:${idFor(1)}`);
+  await other.locator('a.message-row').nth(1).click();
+  await until(() => detail.received);
+
+  await confirmDeleteAll(page);
+  await expect(notice(page)).toHaveText('All messages deleted.');
+  await page.waitForTimeout(100);
+  // The held response was produced before the deletion: release it with the old message.
+  backend.store.A = [message(1)];
+  detail.release();
+  await expect(other.locator('#message-subject')).toHaveText('Report 2');
+  await other.waitForTimeout(100);
+  expect(await saved(page, backend.firstKey)).toBeNull();
+  expect(await saved(other, backend.firstKey)).toBeNull();
+});
+
+test('DAB13: a failed reset reload shows an unknown count, not the old one', async ({ page, backend }) => {
+  backend.seed(12);
+  await page.goto(backend.url);
+  await expect(count(page)).toHaveText('12 messages');
+  const gate = backend.hold('delete-all');
+  await confirmDeleteAll(page);
+  await until(() => gate.received);
+  backend.failures.set('list:0:5', '500');
+  gate.release();
+  await expect(notice(page)).toHaveText('All messages deleted.');
+  await expect(page.locator('#inbox-error')).toBeVisible();
+  await expect(count(page)).toHaveText('Messages: unknown');
+  await expect(rows(page)).toHaveCount(0);
+});
+
+test('DAB14: a backend switch while the dialog is open cancels it', async ({ page, backend }) => {
+  await page.goto(backend.url);
+  await expect(rows(page)).toHaveCount(3);
+  await backend.switch();
+  await deleteAll(page).click();
+  await expect(dialog(page)).toBeVisible();
+  // A list load answers BACKEND_CHANGED and the page reloads its config.
+  await page.evaluate(() => document.getElementById('refresh').click());
+  await expect(dialog(page)).toBeHidden();
+  await expect(rows(page).first()).toContainText('Backend B: Welcome 1');
+  await page.waitForTimeout(100);
+  expect(backend.deletes('A')).toEqual([]);
+  expect(backend.deletes('B')).toEqual([]);
+  expect(backend.store.B).toHaveLength(3);
+  await expect(notice(page)).toBeHidden();
+});
+
+test('DAB15: a dropped browser connection after sending reports an unconfirmed deletion', async ({ page, backend }) => {
+  await page.goto(backend.url);
+  await expect(rows(page)).toHaveCount(3);
+  await page.route('**/api/v1/messages', async route => {
+    if (route.request().method() !== 'DELETE') return route.continue();
+    await route.fetch();
+    await route.abort('connectionreset');
+  });
+  await confirmDeleteAll(page);
+  await expect(actionError(page)).toHaveText(
+    'MailHog did not confirm the deletion. Select Refresh to check which messages remain, or select Delete all to try again.');
+  expect(backend.store.A).toEqual([]);
+  await button(page, 'Refresh').click();
+  await expect(count(page)).toHaveText('0 messages');
+});
+
 test('DAB10: Delete all is available for an empty inbox and after a failed load', async ({ page, backend }) => {
   backend.seed(0);
   await page.goto(backend.url);

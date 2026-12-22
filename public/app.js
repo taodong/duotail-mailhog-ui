@@ -95,7 +95,7 @@ const deletion = {
 const deleteAll = {
   pending: false,
   backendIdentifier: null,
-  completed: 0,
+  confirmBackend: null,
 };
 
 async function loadConfig(signal, fallback = 'Unable to load configuration. Select Refresh to try again.') {
@@ -120,6 +120,8 @@ function initializeConfig(config) {
   if (previous?.backendIdentifier === config.backendIdentifier) return;
 
   state.readState = createReadState(config.backendIdentifier, () => window.localStorage);
+  // The user confirmed nothing about the new backend.
+  if (deleteAllDialog.open) deleteAllDialog.close('cancel');
   if (previous) {
     messageList.replaceChildren();
     state.activeSearch = null;
@@ -578,7 +580,6 @@ async function openDetail(id, reloadConfig = false) {
   cancelDetail();
   showView('message');
   const generation = detail.generation;
-  const completedDeletes = deleteAll.completed;
   const controller = new AbortController();
   detail.controller = controller;
   detail.id = id;
@@ -612,6 +613,8 @@ async function openDetail(id, reloadConfig = false) {
       }, () => {});
     }
 
+    const { readState } = state;
+    const clears = readState.clears;
     const content = await fetchMessageContent(id, controller.signal, state.config.backendIdentifier);
     if (generation !== detail.generation) return;
     detail.content = content;
@@ -621,7 +624,7 @@ async function openDetail(id, reloadConfig = false) {
     document.title = `${content.subject} — ${appTitle}`;
     messageSubject.focus();
     // Content requested before a Delete all may describe a deleted message: keep the cleared key clear.
-    if (deleteAll.completed === completedDeletes) state.readState.markRead(id);
+    if (state.readState === readState && readState.clears === clears) readState.markRead(id);
     renderReadState();
     detail.displayed = true;
     renderDetailFeedback();
@@ -830,7 +833,8 @@ unreadButton.addEventListener('click', () => {
   returnToInbox();
 });
 function deleteAllFailure(error) {
-  if (error?.code === 'MAILHOG_TIMEOUT' || error?.code === 'MAILHOG_UNAVAILABLE') {
+  // Without a server response the DELETE may still have reached MailHog.
+  if (error?.disconnected || error?.code === 'MAILHOG_TIMEOUT' || error?.code === 'MAILHOG_UNAVAILABLE') {
     return 'MailHog did not confirm the deletion. Select Refresh to check which messages remain, ' +
       'or select Delete all to try again.';
   }
@@ -850,13 +854,14 @@ function applyDeleteAll(backendIdentifier) {
     return;
   }
 
-  deleteAll.completed += 1;
   state.readState.clear();
   renderReadState();
   searchInput.value = '';
   state.activeSearch = null;
   state.lastResult = null;
   state.navigationResult = null;
+  state.inboxTotal = null;
+  state.error = null;
   messageList.replaceChildren();
   setInboxNotices('All messages deleted.');
   if (state.view === 'inbox') loadPage(null, 0, 'load');
@@ -866,13 +871,16 @@ function applyDeleteAll(backendIdentifier) {
 deleteAllButton.addEventListener('click', () => {
   if (deleteAllButton.disabled || deleteAllDialog.open) return;
   setInboxNotices();
+  // Delete the backend the user was looking at when asked, not whatever is current on confirmation.
+  deleteAll.confirmBackend = state.config.backendIdentifier;
   deleteAllDialog.returnValue = '';
   deleteAllDialog.showModal();
 });
 
 deleteAllDialog.addEventListener('close', async () => {
-  if (deleteAllDialog.returnValue !== 'confirm' || deleteAllButton.disabled) return;
-  const { backendIdentifier } = state.config;
+  const backendIdentifier = deleteAll.confirmBackend;
+  deleteAll.confirmBackend = null;
+  if (deleteAllDialog.returnValue !== 'confirm' || deleteAllButton.disabled || backendIdentifier === null) return;
   deleteAll.pending = true;
   deleteAll.backendIdentifier = backendIdentifier;
   setInboxNotices();
@@ -890,9 +898,9 @@ deleteAllDialog.addEventListener('close', async () => {
 
   if (!failure) {
     applyDeleteAll(backendIdentifier);
-  } else if (state.view === 'inbox' && sameBackend) {
+  } else if (state.view === 'inbox' && (sameBackend || failure.code === 'BACKEND_CHANGED')) {
     setInboxNotices('', deleteAllFailure(failure));
-    if (failure.code === 'BACKEND_CHANGED') {
+    if (failure.code === 'BACKEND_CHANGED' && sameBackend) {
       loadPage(state.activeSearch, state.lastResult?.start ?? 0, 'refresh', true);
     }
   }
