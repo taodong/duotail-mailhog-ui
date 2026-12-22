@@ -171,3 +171,82 @@ test('S10: restart applies a different backend URL and page size', { timeout: 15
   assert.equal(updated.pageSize, 50);
   assert.notEqual(updated.backendIdentifier, original.backendIdentifier);
 });
+
+function rawRequest(url, requestPath, method = 'GET') {
+  const { hostname, port } = new URL(url);
+  return new Promise((resolve, reject) => {
+    const request = http.request({ hostname, port, path: requestPath, method }, (response) => {
+      let body = '';
+      response.setEncoding('utf8');
+      response.on('data', (chunk) => { body += chunk; });
+      response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, body }));
+    });
+    request.once('error', reject);
+    request.end();
+  });
+}
+
+async function listenWithUpstreamCounter(t) {
+  let upstreamRequests = 0;
+  const upstream = http.createServer((request, response) => {
+    upstreamRequests += 1;
+    response.end('{}');
+  });
+  upstream.listen(0, '127.0.0.1');
+  await once(upstream, 'listening');
+  t.after(() => new Promise(resolve => upstream.close(resolve)));
+  const config = loadConfig({ MAILHOG_URL: `http://127.0.0.1:${upstream.address().port}` });
+  const { url } = await listen(t, config);
+  return { url, upstreamRequests: () => upstreamRequests };
+}
+
+test('R01: serves the application shell at detail URLs', async (t) => {
+  const { url, upstreamRequests } = await listenWithUpstreamCounter(t);
+  const index = await (await fetch(url + '/index.html')).text();
+  const ids = ['welcome@mailhog', 'a+b%2F@example.com', 'José ✓ id', 'q?x#y', 'back\\slash'];
+  for (const id of ids) {
+    const response = await rawRequest(url, `/message/${encodeURIComponent(id)}`);
+    assert.equal(response.status, 200, id);
+    assert.match(response.headers['content-type'], /text\/html/);
+    assert.equal(response.headers['cache-control'], 'no-store');
+    assert.equal(response.body, index);
+  }
+  const head = await rawRequest(url, '/message/welcome%40mailhog', 'HEAD');
+  assert.equal(head.status, 200);
+  assert.equal(upstreamRequests(), 0);
+});
+
+test('R02: rejects invalid detail URL message IDs', async (t) => {
+  const { url, upstreamRequests } = await listenWithUpstreamCounter(t);
+  for (const segment of ['%E0%A4%A', '%zz', '%00abc', 'a%0Ab', '.', '..', '%2E', '%2E%2E', '%7F', '%ED%A0%80']) {
+    const response = await rawRequest(url, `/message/${segment}`);
+    assert.equal(response.status, 400, segment);
+    assert.equal(response.body, 'Message ID is invalid.');
+    assert.equal(response.headers['cache-control'], 'no-store');
+  }
+  assert.equal(upstreamRequests(), 0);
+});
+
+test('R03: returns 404 for other detail URL forms and methods', async (t) => {
+  const { url, upstreamRequests } = await listenWithUpstreamCounter(t);
+  for (const requestPath of ['/message', '/message/', '/message/a/b', '/Message/a', '/MESSAGE/a']) {
+    assert.equal((await rawRequest(url, requestPath)).status, 404, requestPath);
+  }
+  for (const method of ['POST', 'PUT', 'DELETE']) {
+    assert.equal((await rawRequest(url, '/message/a', method)).status, 404, method);
+  }
+  assert.equal(upstreamRequests(), 0);
+});
+
+test('R04: serves only the DOMPurify ES module under /vendor', async (t) => {
+  const { url } = await listen(t);
+  const response = await fetch(url + '/vendor/purify.es.mjs');
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type'), /javascript/);
+  assert.match(await response.text(), /export \{ purify_default as default \}/);
+  for (const requestPath of ['/vendor/', '/vendor/purify.js', '/vendor/purify.cjs.js', '/vendor/../package.json',
+    '/node_modules/dompurify/dist/purify.es.mjs', '/vendor/purify.es.mjs/x']) {
+    assert.equal((await rawRequest(url, requestPath)).status, 404, requestPath);
+  }
+  assert.equal((await rawRequest(url, '/vendor/purify.es.mjs', 'POST')).status, 404);
+});

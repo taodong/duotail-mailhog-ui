@@ -14,7 +14,7 @@
         <h1>Duotail MailHog Inbox</h1>
       </div>
       <div class="header-actions">
-        <button type="button" disabled>Delete all</button>
+        <button type="button" id="delete-all" disabled>Delete all</button>
         <button type="button" id="refresh" class="primary-button" disabled>Refresh</button>
       </div>
       <div class="inbox-status">
@@ -23,6 +23,7 @@
       </div>
     </header>
     <main>
+      <div id="inbox-view">
       <form id="search-form" class="search-area" role="search">
         <div class="search-input-row">
           <label for="search" class="visually-hidden">Search emails</label>
@@ -60,6 +61,44 @@
           <button type="button" id="next-page" disabled>Next</button>
         </div>
       </nav>
+      </div>
+
+      <article id="message-view" class="message-view" hidden aria-labelledby="message-subject">
+        <nav class="message-menu" aria-label="Message actions">
+          <button type="button" id="back-to-inbox">Back to inbox</button>
+          <button type="button" id="delete-message" disabled>Delete</button>
+          <button type="button" id="download-message" disabled>Download EML</button>
+          <button type="button" id="unread-message" disabled>Unread</button>
+        </nav>
+        <div class="feedback">
+          <p id="message-loading" role="status" hidden>Loading message…</p>
+          <div id="message-error" class="message-error" role="alert" tabindex="-1" hidden>
+            <p id="message-error-text"></p>
+            <button type="button" id="retry-message">Try again</button>
+          </div>
+        </div>
+        <div id="message-body" hidden>
+          <h2 id="message-subject" class="message-subject" tabindex="-1"></h2>
+          <div class="message-summary">
+            <dl class="message-meta">
+              <dt>From</dt><dd id="message-from"></dd>
+              <dt>To</dt><dd id="message-to"></dd>
+              <dt>Time</dt><dd><time id="message-time"></time></dd>
+            </dl>
+            <button type="button" id="toggle-headers" aria-expanded="false" aria-controls="message-headers">Show headers</button>
+          </div>
+          <dl id="message-headers" class="message-headers" hidden></dl>
+          <ul id="message-warnings" class="message-warnings" hidden></ul>
+          <div class="message-tabs" role="tablist" aria-label="Message content">
+            <button type="button" role="tab" id="tab-html" aria-controls="panel-html">HTML</button>
+            <button type="button" role="tab" id="tab-text" aria-controls="panel-text">Plain text</button>
+            <button type="button" role="tab" id="tab-source" aria-controls="panel-source">Source</button>
+          </div>
+          <div role="tabpanel" id="panel-html" class="message-panel" aria-labelledby="tab-html"></div>
+          <div role="tabpanel" id="panel-text" class="message-panel" aria-labelledby="tab-text" hidden></div>
+          <div role="tabpanel" id="panel-source" class="message-panel" aria-labelledby="tab-source" hidden></div>
+        </div>
+      </article>
     </main>
   </body>
 </html>
