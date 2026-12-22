@@ -46,6 +46,8 @@ const hostileHtml = [
   `<object data="${external}/object"></object>`,
   '<svg onload="parent.document.title=\'pwned\'"><circle r="1"/></svg>',
   `<div style="background:url(${external}/inline.png)">styled</div>`,
+  `<div style="background:u\\\\rl(${external}/double-escape.png)">double escape</div>`,
+  `<div style="color:red; background:url(${external}/unclosed.png">unclosed</div>`,
   '</body></html>',
 ].join('\n');
 

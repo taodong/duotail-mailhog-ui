@@ -66,27 +66,28 @@ const forbiddenTags = [
 const forbiddenAttributes = ['action', 'formaction', 'srcset', 'ping', 'background', 'poster', 'xlink:href', 'http-equiv'];
 
 function decodeCssEscapes(css) {
-  return css
-    .replace(/\\(?:\r\n|[\n\r\f])/g, '')
-    .replace(/\\([0-9a-f]{1,6})[ \t\n\r\f]?/gi, (_, hex) => {
+  // One pass, so a decoded character is never decoded again: "\\\\" yields one literal backslash.
+  return css.replace(/\\(?:(\r\n|[\n\r\f])|([0-9a-f]{1,6})[ \t\n\r\f]?|([\s\S])|$)/gi, (_, newline, hex, char) => {
+    if (newline !== undefined) return '';
+    if (hex !== undefined) {
       const code = parseInt(hex, 16);
       return code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)
         ? '\ufffd'
         : String.fromCodePoint(code);
-    })
-    .replace(/\\([\s\S])/g, '$1');
+    }
+    return char ?? '';
+  });
 }
 
 export function neutralizeCss(css) {
   // Decode escapes first so an escaped url( or @import cannot slip past the patterns below.
-  // Re-escape "<" afterwards so decoded text cannot close a <style> element when serialized.
-  let result = decodeCssEscapes(css).replace(/\\$/, '').replace(/</g, '\\3c ');
+  // Then drop literal backslashes, so no live escape remains for the browser to decode, and
+  // re-escape "<" so decoded text cannot close a <style> element when serialized.
+  let result = decodeCssEscapes(css).replace(/\\/g, '').replace(/</g, '\\3c ');
   if (/expression\s*\(|-moz-binding/i.test(result)) return '';
   result = result.replace(/@import[^;]*;?/gi, '');
-  return result.replace(
-    /(?:-webkit-)?(?:url|image-set|image)\s*\((?:"[^"]*"|'[^']*'|[^)"'])*\)/gi,
-    'none',
-  );
+  // CSS closes an unterminated url( at the end of input, so match up to ")" or the end.
+  return result.replace(/(?:-webkit-)?(?:url|image-set|image)\s*\([^)]*(?:\)|$)/gi, 'none');
 }
 
 function resolveCid(source) {
