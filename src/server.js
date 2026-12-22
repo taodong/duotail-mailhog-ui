@@ -3,6 +3,43 @@ const path = require('node:path');
 const express = require('express');
 const { loadConfig } = require('./config');
 const { createMailhogClient, MailhogError } = require('./mailhog');
+const { buildMessageContent } = require('./message-content');
+
+async function respondWithMailhog(response, next, load) {
+  const controller = new AbortController();
+  const cancel = () => {
+    if (!response.writableEnded) controller.abort();
+  };
+  response.once('close', cancel);
+
+  try {
+    const result = await load(controller.signal);
+    if (!controller.signal.aborted) {
+      response.status(200).type('application/json').end(JSON.stringify(result));
+    }
+  } catch (error) {
+    if (controller.signal.aborted) return;
+    if (!(error instanceof MailhogError)) return next(error);
+
+    response.status(error.status).json({
+      error: {
+        code: error.code,
+        message: error.message,
+        upstreamStatus: error.upstreamStatus,
+      },
+    });
+  } finally {
+    response.removeListener('close', cancel);
+  }
+}
+
+function decodeMessageId(segment) {
+  const id = decodeURIComponent(segment);
+  if (!id || !id.isWellFormed() || id === '.' || id === '..' || /[\u0000-\u001f\u007f-\u009f]/.test(id)) {
+    throw new URIError('Invalid message ID');
+  }
+  return id;
+}
 
 function createApp(config, { mailhogTimeoutMs } = {}) {
   const app = express();
@@ -42,32 +79,35 @@ function createApp(config, { mailhogTimeoutMs } = {}) {
       });
     }
 
-    const controller = new AbortController();
-    const cancel = () => {
-      if (!response.writableEnded) controller.abort();
-    };
-    response.once('close', cancel);
+    const load = isSearch ? mailhog.searchMessages : mailhog.listMessages;
+    return respondWithMailhog(response, next, signal => load(parameters, { signal }));
+  });
 
+  app.use(async (request, response, next) => {
+    // Match the raw path to avoid Express decoding a malformed ID before validation.
+    const proxy = /^\/api\/v1\/messages\/([^/]+)$/.exec(request.path);
+    const content = /^\/messages\/([^/]+)\/content$/.exec(request.path);
+    if (!proxy && !content) return next();
+    if (request.method !== 'GET') return response.sendStatus(404);
+
+    response.set('Cache-Control', 'no-store');
+    let id;
     try {
-      const load = isSearch ? mailhog.searchMessages : mailhog.listMessages;
-      const result = await load(parameters, { signal: controller.signal });
-      if (!controller.signal.aborted) {
-        response.status(200).type('application/json').end(JSON.stringify(result));
-      }
-    } catch (error) {
-      if (controller.signal.aborted) return;
-      if (!(error instanceof MailhogError)) return next(error);
-
-      response.status(error.status).json({
+      id = decodeMessageId((proxy || content)[1]);
+    } catch {
+      return response.status(400).json({
         error: {
-          code: error.code,
-          message: error.message,
-          upstreamStatus: error.upstreamStatus,
+          code: 'INVALID_MESSAGE_ID',
+          message: 'Message ID is invalid.',
         },
       });
-    } finally {
-      response.removeListener('close', cancel);
     }
+
+    return respondWithMailhog(response, next, async signal => {
+      const message = await mailhog.getMessage(id, { signal });
+      signal.throwIfAborted();
+      return content ? buildMessageContent(message) : message;
+    });
   });
 
   app.use(express.static(publicDirectory, {

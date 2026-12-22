@@ -52,7 +52,7 @@ function paginateMaildir(result, parameters) {
 }
 
 function createMailhogClient(config, { timeoutMs = 10000 } = {}) {
-  async function requestJson(path, parameters, { signal } = {}) {
+  async function requestJson(path, parameters, { signal, kind = 'inbox' } = {}) {
     const url = new URL(config.mailhogUrl + path);
     url.search = new URLSearchParams(parameters).toString();
 
@@ -70,6 +70,9 @@ function createMailhogClient(config, { timeoutMs = 10000 } = {}) {
 
       if (response.status !== 200) {
         await response.body?.cancel().catch(() => {});
+        if (kind === 'message' && response.status === 404) {
+          throw new MailhogError(404, 'MAILHOG_MESSAGE_NOT_FOUND', 'MailHog message was not found.', 404);
+        }
         throw new MailhogError(
           502,
           'MAILHOG_HTTP_ERROR',
@@ -82,7 +85,7 @@ function createMailhogClient(config, { timeoutMs = 10000 } = {}) {
       try {
         return JSON.parse(body);
       } catch {
-        throw invalidResponse(path === '/api/v2/search' ? 'search' : 'inbox');
+        throw invalidResponse(kind);
       }
     } catch (error) {
       if (signal?.aborted) throw signal.reason;
@@ -106,10 +109,21 @@ function createMailhogClient(config, { timeoutMs = 10000 } = {}) {
     if (config.mailhogStorage === 'maildir') {
       throw new MailhogError(501, 'MAILHOG_SEARCH_UNSUPPORTED', 'Search is unavailable for maildir storage.');
     }
-    return validateMessages(await requestJson('/api/v2/search', parameters, { signal }), 'search');
+    return validateMessages(await requestJson('/api/v2/search', parameters, { signal, kind: 'search' }), 'search');
   }
 
-  return { listMessages, searchMessages };
+  async function getMessage(id, { signal } = {}) {
+    const result = await requestJson('/api/v1/messages/' + encodeURIComponent(id), undefined, {
+      signal,
+      kind: 'message',
+    });
+    if (!isObject(result) || typeof result.ID !== 'string' || !result.ID || result.ID !== id) {
+      throw invalidResponse('message');
+    }
+    return result;
+  }
+
+  return { listMessages, searchMessages, getMessage };
 }
 
 module.exports = { createMailhogClient, MailhogError };

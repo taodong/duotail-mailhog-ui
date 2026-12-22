@@ -14,7 +14,9 @@
     "test": "npm run test:unit && npm run test:browser"
   },
   "dependencies": {
-    "express": "^5.3.0"
+    "@zone-eu/mailsplit": "^5.4.32",
+    "express": "^5.3.0",
+    "mailparser": "^3.15.7"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1"
