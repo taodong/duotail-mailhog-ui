@@ -29,8 +29,7 @@ async function close(server) {
 
 const test = base.extend({
   pageSize: [25, { option: true }],
-  storage: ['memory', { option: true }],
-  backend: async ({ pageSize, storage }, use) => {
+  backend: async ({ pageSize }, use) => {
     const backend = {
       items: messages(61),
       requests: [],
@@ -48,7 +47,7 @@ const test = base.extend({
       const limit = Number(url.searchParams.get('limit'));
       backend.requests.push({ start, limit });
       const total = backend.items.length;
-      const items = storage === 'maildir' ? backend.items : start === total && total > 0
+      const items = start === total && total > 0
         ? backend.items.slice(-1)
         : backend.items.slice(start, start + limit);
       const failure = backend.failures.has(start);
@@ -66,7 +65,7 @@ const test = base.extend({
         send();
       }
     });
-    const config = loadConfig({ MAILHOG_URL: upstream.url, PAGE_SIZE: String(pageSize), MAILHOG_STORAGE: storage });
+    const config = loadConfig({ MAILHOG_URL: upstream.url, PAGE_SIZE: String(pageSize) });
     const app = await listen(createApp(config));
     try {
       backend.url = app.url;
@@ -365,27 +364,6 @@ test('P13: pagination is keyboard accessible and fits desktop and mobile', async
   } finally {
     await mobile.close();
   }
-});
-
-test.describe('maildir backend', () => {
-  test.use({ storage: 'maildir' });
-  test('P14: paginates a full unsorted maildir inbox', async ({ page, backend }) => {
-    const sorted = backend.items.map((item, index) => ({
-      ...item, Created: new Date(Date.UTC(2026, 11, 21, 18, 42, 0) - index * 1000).toISOString(),
-    }));
-    backend.items = sorted.slice().reverse();
-    await page.goto(backend.url);
-    const displayedIds = [];
-    for (const [start, text] of [[0, '1–25 of 61'], [25, '26–50 of 61'], [50, '51–61 of 61']]) {
-      await expect(range(page)).toHaveText(text);
-      displayedIds.push(...await ids(page));
-      if (start < 50) await next(page).click();
-    }
-    expect(displayedIds).toEqual(sorted.map(item => item.ID));
-    await expect(next(page)).toBeDisabled();
-    await expect(page.getByRole('alert')).toBeHidden();
-    expect(offsets(backend)).toEqual([0, 25, 50]);
-  });
 });
 
 test('P15: navigation uses the smaller known total throughout correction', async ({ page, backend }) => {

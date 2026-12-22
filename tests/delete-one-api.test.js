@@ -34,7 +34,7 @@ async function setup(t, handler = ok, options = {}) {
       handler(request, response);
     });
   });
-  const config = loadConfig({ MAILHOG_URL: upstream + (options.prefix ?? ''), MAILHOG_STORAGE: options.storage ?? 'memory' });
+  const config = loadConfig({ MAILHOG_URL: upstream + (options.prefix ?? '') });
   const app = await listen(t, createApp(config, { mailhogTimeoutMs: options.timeout }));
   return { app, requests, config };
 }
@@ -204,12 +204,4 @@ test('DA08: a client disconnect does not abort the upstream DELETE', async t => 
   await new Promise(resolve => setTimeout(resolve, 50));
   assert.equal(upstreamClosedEarly, false);
   assert.deepEqual(errors, []);
-});
-
-test('DA09: MongoDB and maildir use the same native route', async t => {
-  for (const storage of ['mongodb', 'maildir']) {
-    const { app, requests } = await setup(t, ok, { storage });
-    await expectDeleted(await remove(app));
-    assert.deepEqual(requests.map(request => [request.method, request.url]), [['DELETE', route()]]);
-  }
 });

@@ -39,14 +39,13 @@ function loadConfig(env = process.env) {
   const pageSize = readInteger(env, 'PAGE_SIZE', 25, 250);
   const port = readInteger(env, 'PORT', 3000, 65535);
   const host = (env.HOST ?? '0.0.0.0').trim();
-  const mailhogStorage = (env.MAILHOG_STORAGE ?? 'memory').trim();
+
+  if (env.MAILHOG_STORAGE !== undefined) {
+    throw new Error("MAILHOG_STORAGE is no longer supported. Duotail supports MailHog's memory storage only; remove the setting.");
+  }
 
   if (!isIP(host) && !/^[a-z\d_.-]+$/i.test(host)) {
     throw new Error('HOST must be an IP address or hostname without a port or path');
-  }
-
-  if (!['memory', 'mongodb', 'maildir'].includes(mailhogStorage)) {
-    throw new Error('MAILHOG_STORAGE must be memory, mongodb, or maildir');
   }
 
   return Object.freeze({
@@ -54,7 +53,6 @@ function loadConfig(env = process.env) {
     pageSize,
     port,
     host,
-    mailhogStorage,
     backendIdentifier: createHash('sha256').update(mailhogUrl).digest('hex'),
   });
 }

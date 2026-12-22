@@ -73,7 +73,6 @@ async function setup(t, handler, options = {}) {
   });
   const app = await listen(t, createApp(loadConfig({
     MAILHOG_URL: upstream + (options.prefix || ''),
-    MAILHOG_STORAGE: options.storage || 'memory',
   }), { mailhogTimeoutMs: options.timeout }));
   return { app, upstream, requests };
 }
@@ -506,14 +505,12 @@ test('C22: parser returns untrusted text and HTML without external requests', as
   assert.equal(external, 0);
 });
 
-test('C23: all configured storage modes retrieve and decode complete v1 messages', async t => {
-  for (const storage of ['memory', 'mongodb', 'maildir']) {
-    const { app, requests } = await setup(t, (request, response) => {
-      json(response, message(plainSource, { Content: { Headers: { Subject: ['Welcome'] }, Body: '' }, MIME: null }));
-    }, { storage });
-    assert.equal((await fetch(app + route())).status, 200);
-    const response = await fetch(app + route(id, true));
-    assert.deepEqual((await response.json()).text, available('Hello\nworld'));
-    assert.deepEqual(requests.map(request => request.url), [route(), route()]);
-  }
+test('C23: retrieves and decodes a complete v1 message whose summary has no body', async t => {
+  const { app, requests } = await setup(t, (request, response) => {
+    json(response, message(plainSource, { Content: { Headers: { Subject: ['Welcome'] }, Body: '' }, MIME: null }));
+  });
+  assert.equal((await fetch(app + route())).status, 200);
+  const response = await fetch(app + route(id, true));
+  assert.deepEqual((await response.json()).text, available('Hello\nworld'));
+  assert.deepEqual(requests.map(request => request.url), [route(), route()]);
 });
