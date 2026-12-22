@@ -289,6 +289,9 @@ test('R05: rejects stale backend identifiers locally and accepts current or abse
       error: { code: 'BACKEND_CHANGED', message: 'MailHog backend changed. Retry the request.' },
     });
   }
+  const staleDelete = await fetch(url + '/api/v1/messages/id', { method: 'DELETE', headers: { [header]: 'stale' } });
+  assert.equal(staleDelete.status, 409);
+  assert.equal((await staleDelete.json()).error.code, 'BACKEND_CHANGED');
   assert.equal(calls.length, 0);
   for (const route of routes) {
     for (const headers of [{}, { [header]: config.backendIdentifier }]) {

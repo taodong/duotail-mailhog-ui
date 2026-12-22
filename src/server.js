@@ -10,20 +10,21 @@ function sendJson(response, result) {
   response.status(200).type('application/json').end(JSON.stringify(result));
 }
 
-async function respondWithMailhog(response, next, load, send = sendJson) {
+async function respondWithMailhog(response, next, load, send = sendJson, { cancelOnClose = true } = {}) {
   const controller = new AbortController();
   const cancel = () => {
     if (!response.writableEnded) controller.abort();
   };
-  response.once('close', cancel);
+  if (cancelOnClose) response.once('close', cancel);
+  const gone = () => controller.signal.aborted || response.destroyed || response.writableEnded;
 
   try {
     const result = await load(controller.signal);
-    if (!controller.signal.aborted) {
+    if (!gone()) {
       send(response, result);
     }
   } catch (error) {
-    if (controller.signal.aborted) return;
+    if (gone()) return;
     if (!(error instanceof MailhogError)) return next(error);
 
     response.status(error.status).json({
@@ -107,7 +108,8 @@ function createApp(config, { mailhogTimeoutMs } = {}) {
     const content = /^\/messages\/([^/]+)\/content$/.exec(request.path);
     const download = /^\/api\/v1\/messages\/([^/]+)\/download$/.exec(request.path);
     if (!proxy && !content && !download) return next();
-    if (request.method !== 'GET') return response.sendStatus(404);
+    const isDelete = Boolean(proxy) && request.method === 'DELETE';
+    if (request.method !== 'GET' && !isDelete) return response.sendStatus(404);
 
     response.set('Cache-Control', 'no-store');
     if (rejectStaleBackend(request, response, config)) return;
@@ -115,7 +117,7 @@ function createApp(config, { mailhogTimeoutMs } = {}) {
     try {
       id = decodeMessageId((proxy || content || download)[1]);
       // MailHog routes on its decoded URL path, including escaped separators.
-      if (download && /[/\\]/.test(id)) throw new URIError('Invalid download message ID');
+      if ((download || isDelete) && /[/\\]/.test(id)) throw new URIError('Invalid message ID');
     } catch {
       return response.status(400).json({
         error: {
@@ -123,6 +125,12 @@ function createApp(config, { mailhogTimeoutMs } = {}) {
           message: 'Message ID is invalid.',
         },
       });
+    }
+
+    if (isDelete) {
+      // The DELETE is already on its way to MailHog once sent; aborting only makes the outcome unknown.
+      return respondWithMailhog(response, next, signal => mailhog.deleteMessage(id, { signal }),
+        response => response.status(200).set('Content-Length', '0').end(), { cancelOnClose: false });
     }
 
     if (download) {

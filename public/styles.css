@@ -171,7 +171,9 @@ main { padding: 1rem 1.5rem; }
 }
 
 #inbox-error,
-#download-error {
+#inbox-action-error,
+#download-error,
+#delete-error {
   background: #fff0f0;
   color: #8d2525;
   border: 1px solid #ebc1c1;

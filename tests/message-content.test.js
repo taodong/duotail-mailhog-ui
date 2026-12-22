@@ -162,10 +162,13 @@ test('C04: blocks unsupported methods and paths and invalid ID segments locally'
     assert.equal((await fetch(app + path)).status, 404, path);
   }
   for (const path of [route(), route(id, true)]) {
-    for (const method of ['POST', 'PUT', 'PATCH', 'HEAD', 'OPTIONS', 'DELETE']) {
+    // DELETE on the v1 detail route is the Task 10 delete operation.
+    const methods = ['POST', 'PUT', 'PATCH', 'HEAD', 'OPTIONS', ...(path === route() ? [] : ['DELETE'])];
+    for (const method of methods) {
       assert.equal((await fetch(app + path, { method })).status, 404, method);
     }
   }
+  assert.equal((await fetch(app + '/api/v1/messages', { method: 'DELETE' })).status, 404);
   for (const segment of ['%', '%GG', '%FF', '%00', '%0D', '%7F', '%ED%A0%80']) {
     for (const path of ['/api/v1/messages/' + segment, '/messages/' + segment + '/content']) {
       await expectError(await fetch(app + path), 400, 'INVALID_MESSAGE_ID');

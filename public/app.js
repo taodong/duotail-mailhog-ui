@@ -3,12 +3,15 @@ import { RequestError, isObject, requestJson } from './request.mjs';
 import { clearMessage, fetchMessageContent, messagePath, renderMessage } from './message-detail.mjs';
 import { createReadState } from './read-state.mjs';
 import { downloadFallback, fetchMessageDownload, saveMessageDownload } from './message-download.mjs';
+import { deleteFallback, deleteMessage } from './message-delete.mjs';
 
 const refreshButton = document.getElementById('refresh');
 const messageCount = document.getElementById('message-count');
 const connectionStatus = document.getElementById('connection-status');
 const loading = document.getElementById('loading');
 const inboxError = document.getElementById('inbox-error');
+const inboxNotice = document.getElementById('inbox-notice');
+const inboxActionError = document.getElementById('inbox-action-error');
 const messageList = document.getElementById('message-list');
 const emptyState = document.getElementById('empty-state');
 const previousButton = document.getElementById('previous-page');
@@ -31,6 +34,9 @@ const downloadButton = document.getElementById('download-message');
 const downloadStatus = document.getElementById('download-status');
 const downloadError = document.getElementById('download-error');
 const unreadButton = document.getElementById('unread-message');
+const deleteButton = document.getElementById('delete-message');
+const deleteStatus = document.getElementById('delete-status');
+const deleteError = document.getElementById('delete-error');
 const readStateWarning = document.getElementById('read-state-warning');
 const messageLoading = document.getElementById('message-loading');
 const messageError = document.getElementById('message-error');
@@ -47,6 +53,7 @@ const state = {
   lastResult: null,
   inboxTotal: null,
   requestedStart: 0,
+  requestedAction: 'load',
   navigationResult: null,
   pending: false,
   error: null,
@@ -69,6 +76,16 @@ const detail = {
   downloadController: null,
   downloadError: null,
   downloadBackendChanged: false,
+};
+
+// Document-level: a sent deletion outlives the viewer that started it.
+const deletion = {
+  id: null,
+  backendIdentifier: null,
+  generation: null,
+  pending: false,
+  error: null,
+  backendChanged: false,
 };
 
 async function loadConfig(signal, fallback = 'Unable to load configuration. Select Refresh to try again.') {
@@ -305,6 +322,7 @@ async function loadPage(search = null, start = 0, action = 'load', reloadConfig 
   if (!sameSearch(search, state.requestedSearch)) state.navigationResult = null;
   state.requestedSearch = search;
   state.requestedStart = start;
+  state.requestedAction = action;
   state.pending = true;
   state.requestController?.abort();
   state.requestController = controller;
@@ -396,9 +414,19 @@ function cancelListOperation() {
   setFeedback();
 }
 
+function setInboxNotices(notice = '', error = '') {
+  inboxNotice.hidden = !notice;
+  inboxNotice.textContent = notice;
+  inboxActionError.hidden = !error;
+  inboxActionError.textContent = error;
+}
+
 function submitSearch(kind) {
   const query = searchInput.value;
-  if (state.config && query.trim()) loadPage({ kind, query }, 0, 'search');
+  if (state.config && query.trim()) {
+    setInboxNotices();
+    loadPage({ kind, query }, 0, 'search');
+  }
 }
 
 searchInput.addEventListener('input', renderSearchControls);
@@ -412,6 +440,7 @@ clearSearch.addEventListener('click', () => {
   if (clearSearch.disabled) return;
   searchInput.value = '';
   searchInput.focus();
+  setInboxNotices();
   loadPage(null, 0, 'clear');
 });
 messageList.addEventListener('click', event => {
@@ -419,16 +448,23 @@ messageList.addEventListener('click', event => {
   if (!row || event.defaultPrevented || event.button !== 0 ||
       event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
+  setInboxNotices();
   openFromList(row.dataset.messageId);
 });
 refreshButton.addEventListener('click', () => {
-  if (!state.pending) loadPage(state.activeSearch, state.lastResult?.start ?? 0, 'refresh');
+  if (state.pending) return;
+  setInboxNotices();
+  loadPage(state.activeSearch, state.lastResult?.start ?? 0, 'refresh');
 });
 previousButton.addEventListener('click', () => {
-  if (canGoPrevious()) loadPage(state.requestedSearch, Math.max(0, state.requestedStart - state.config.pageSize));
+  if (!canGoPrevious()) return;
+  setInboxNotices();
+  loadPage(state.requestedSearch, Math.max(0, state.requestedStart - state.config.pageSize));
 });
 nextButton.addEventListener('click', () => {
-  if (canGoNext()) loadPage(state.requestedSearch, state.requestedStart + state.config.pageSize);
+  if (!canGoNext()) return;
+  setInboxNotices();
+  loadPage(state.requestedSearch, state.requestedStart + state.config.pageSize);
 });
 
 // Navigation between the inbox and the detail view.
@@ -465,15 +501,27 @@ function renderDetailFeedback() {
   messageLoading.hidden = !detail.pending;
   messageError.hidden = !detail.error;
   messageErrorText.textContent = detail.error?.message ?? '';
-  unreadButton.disabled = !detail.displayed || detail.pending || Boolean(detail.error) || detail.returning;
+  unreadButton.disabled = !detail.displayed || detail.pending || Boolean(detail.error) || detail.returning ||
+    deletion.pending;
   renderDownloadFeedback();
+  renderDeleteFeedback();
   setFeedback();
+}
+
+function renderDeleteFeedback() {
+  deleteButton.disabled = state.view !== 'message' || !detail.displayed || detail.pending ||
+    Boolean(detail.error) || detail.returning || deletion.pending || deletion.backendChanged;
+  backButton.disabled = deletion.pending;
+  retryButton.disabled = deletion.pending;
+  deleteStatus.hidden = !(deletion.pending && state.view === 'message' && detail.generation === deletion.generation);
+  deleteError.hidden = !deletion.error;
+  if (deleteError.textContent !== (deletion.error ?? '')) deleteError.textContent = deletion.error ?? '';
 }
 
 function renderDownloadFeedback() {
   const pending = detail.downloadController !== null;
   downloadButton.disabled = state.view !== 'message' || !detail.displayed || detail.pending ||
-    Boolean(detail.error) || detail.returning || pending || detail.downloadBackendChanged;
+    Boolean(detail.error) || detail.returning || pending || detail.downloadBackendChanged || deletion.pending;
   downloadStatus.hidden = !pending;
   downloadError.hidden = !detail.downloadError;
   if (downloadError.textContent !== (detail.downloadError ?? '')) {
@@ -493,7 +541,10 @@ function cancelDetail() {
   detail.downloadController = null;
   detail.downloadError = null;
   detail.downloadBackendChanged = false;
+  deletion.error = null;
+  deletion.backendChanged = false;
   renderDownloadFeedback();
+  renderDeleteFeedback();
 }
 
 function showDetailError(message, disconnected = false) {
@@ -665,6 +716,82 @@ downloadButton.addEventListener('click', async () => {
       renderDownloadFeedback();
       if (hadFocus && document.activeElement === document.body && !downloadButton.disabled) downloadButton.focus();
     }
+  }
+});
+function deleteFailure(error) {
+  if (error?.code === 'MAILHOG_TIMEOUT' || error?.code === 'MAILHOG_UNAVAILABLE') {
+    return 'MailHog did not confirm the deletion. Return to inbox to check whether the message remains, ' +
+      'or select Delete to try again.';
+  }
+  const message = error instanceof RequestError ? error.message : deleteFallback;
+  return `${message === deleteFallback ? message : `${deleteFallback} ${message}`} Select Delete to try again.`;
+}
+
+function applyDeletion(id, generation, sameBackend) {
+  // On a changed backend, a message with this ID is a different message: leave its row and markers alone.
+  if (sameBackend) {
+    state.readState.markUnread(id);
+    renderReadState();
+    for (const row of messageList.querySelectorAll('a.message-row')) {
+      if (row.dataset.messageId === id) row.closest('li').remove();
+    }
+    if (state.pendingFocusId === id) state.pendingFocusId = null;
+  }
+  setInboxNotices(sameBackend ? 'Message deleted.' : 'Message deleted from the previous MailHog backend.');
+
+  if (state.view === 'message' && detail.id === id && (sameBackend || detail.generation === generation)) {
+    returnToInbox();
+  } else if (state.view === 'inbox' && sameBackend) {
+    // Keep a search or page change the user started while the deletion was pending.
+    if (state.pending) loadPage(state.requestedSearch, state.requestedStart, state.requestedAction);
+    else loadPage(state.activeSearch, state.lastResult?.start ?? 0, 'refresh');
+  }
+}
+
+deleteButton.addEventListener('click', async () => {
+  if (deleteButton.disabled) return;
+  const { id, generation } = detail;
+  const { backendIdentifier } = state.config;
+  const subject = detail.content?.subject ?? id;
+  const hadFocus = document.activeElement === deleteButton;
+
+  // A file downloaded now would describe a message that is being removed.
+  detail.downloadController?.abort();
+  detail.downloadController = null;
+  detail.downloadError = null;
+  Object.assign(deletion, { id, backendIdentifier, generation, pending: true, error: null });
+  renderDetailFeedback();
+
+  let failure = null;
+  try {
+    await deleteMessage(id, backendIdentifier);
+  } catch (error) {
+    failure = error ?? new RequestError(deleteFallback);
+  }
+  deletion.pending = false;
+  const sameBackend = state.config.backendIdentifier === backendIdentifier;
+  const originating = state.view === 'message' && detail.generation === generation;
+
+  if (!failure) {
+    renderDetailFeedback();
+    applyDeletion(id, generation, sameBackend);
+    return;
+  }
+
+  if (originating) {
+    if (failure.code === 'BACKEND_CHANGED') {
+      deletion.backendChanged = true;
+      deletion.error = 'MailHog backend changed. Return to inbox and reopen the message to delete it.';
+    } else {
+      deletion.error = deleteFailure(failure);
+    }
+  } else if (state.view === 'inbox' && sameBackend) {
+    const message = failure instanceof RequestError ? failure.message : deleteFallback;
+    setInboxNotices('', `Unable to delete “${subject}”. ${message}`);
+  }
+  renderDetailFeedback();
+  if (originating && hadFocus && document.activeElement === document.body && !deleteButton.disabled) {
+    deleteButton.focus();
   }
 });
 unreadButton.addEventListener('click', () => {

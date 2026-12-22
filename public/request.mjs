@@ -6,13 +6,13 @@ export class RequestError extends Error {
   }
 }
 
-export async function fetchResponse(url, fallbackMessage, signal, backendIdentifier, redirect) {
+export async function fetchResponse(url, fallbackMessage, signal, backendIdentifier, redirect, method) {
   let response;
   try {
     const headers = backendIdentifier === undefined ? undefined : {
       'X-Duotail-Backend-Identifier': backendIdentifier,
     };
-    response = await fetch(url, { cache: 'no-store', signal, headers, redirect });
+    response = await fetch(url, { cache: 'no-store', signal, headers, redirect, method });
   } catch {
     throw new RequestError(fallbackMessage, true);
   }
