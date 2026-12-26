@@ -101,6 +101,16 @@ function resolveCid(source) {
   }
 }
 
+function webUrl(href) {
+  try {
+    // No base URL: relative and fragment links throw and stay inert.
+    const url = new URL(href);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 purifier.addHook('afterSanitizeAttributes', node => {
   if (node.hasAttribute('style')) {
     const css = neutralizeCss(node.getAttribute('style'));
@@ -115,9 +125,19 @@ purifier.addHook('afterSanitizeAttributes', node => {
     else node.removeAttribute('src');
   } else if (name === 'A' || name === 'AREA') {
     const href = (node.getAttribute('href') ?? '').trim();
+    const url = webUrl(href);
     node.removeAttribute('href');
     node.removeAttribute('target');
-    if (/^(?:https?|mailto):/i.test(href)) node.setAttribute('title', href);
+    node.removeAttribute('rel');
+    if (url) {
+      // Without target="_blank" the site would load inside the email frame; the CSP does not prevent that.
+      node.setAttribute('href', url);
+      node.setAttribute('target', '_blank');
+      node.setAttribute('rel', 'noopener noreferrer');
+      node.setAttribute('title', url);
+    } else if (/^mailto:/i.test(href)) {
+      node.setAttribute('title', href);
+    }
   }
 });
 
@@ -151,8 +171,12 @@ export function buildHtmlDocument(html, inlineImages) {
   const policy = document.createElement('meta');
   policy.setAttribute('http-equiv', 'Content-Security-Policy');
   policy.setAttribute('content', contentSecurityPolicy);
+  // Ask the browser not to look up link hosts before a click.
+  const dnsPrefetch = document.createElement('meta');
+  dnsPrefetch.setAttribute('http-equiv', 'x-dns-prefetch-control');
+  dnsPrefetch.setAttribute('content', 'off');
   // The policy comes first so it applies before any email content is parsed.
-  head.prepend(policy, charset);
+  head.prepend(policy, charset, dnsPrefetch);
 
   return `<!DOCTYPE html>${root.outerHTML}`;
 }
@@ -212,7 +236,8 @@ function renderHtmlPanel() {
     panel.replaceChildren(empty);
   } else {
     const frame = document.createElement('iframe');
-    frame.setAttribute('sandbox', '');
+    // Links open in a normal new tab. Scripts, same-origin access, forms and top navigation stay blocked.
+    frame.setAttribute('sandbox', 'allow-popups allow-popups-to-escape-sandbox');
     frame.setAttribute('referrerpolicy', 'no-referrer');
     frame.title = 'HTML message content';
     frame.className = 'message-frame';
