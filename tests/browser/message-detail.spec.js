@@ -415,10 +415,9 @@ test('D09: shows explicit empty, absent, reconstructed and warning states', asyn
 test('D10: hostile HTML cannot run scripts, reach the app, submit forms or make requests', async ({ page, backend }) => {
   await page.goto(backend.url + detailPath('hostile'));
   const iframe = page.locator('iframe.message-frame');
-  await expect(iframe).toHaveAttribute('sandbox', '');
+  await expect(iframe).toHaveAttribute('sandbox', 'allow-popups allow-popups-to-escape-sandbox');
   await expect(iframe).toHaveAttribute('referrerpolicy', 'no-referrer');
   await expect(frame(page).locator('#hostile-text')).toHaveText('Hostile message');
-  await frame(page).getByText('external link').click();
   await frame(page).getByText('script link').click();
   await page.waitForTimeout(300);
   await expect(page).toHaveTitle('Hostile — Duotail MailHog Inbox');
@@ -438,7 +437,9 @@ test('D11: the iframe document is sanitized and starts with the content security
       metas: doc.querySelectorAll('meta').length,
       forbidden: doc.querySelectorAll('script, form, input, button, iframe, object, base, link, svg, meta[http-equiv=refresh]').length,
       handlers: all.flatMap(element => [...element.attributes].map(attribute => attribute.name))
-        .filter(name => name.startsWith('on') || ['href', 'srcset', 'action', 'target'].includes(name)),
+        .filter(name => name.startsWith('on') || ['srcset', 'action'].includes(name)),
+      links: all.filter(element => ['href', 'target', 'rel'].some(name => element.hasAttribute(name)))
+        .map(element => [element.id, ...['href', 'target', 'rel'].map(name => element.getAttribute(name))]),
       sources: all.filter(element => element.hasAttribute('src')).map(element => element.getAttribute('src')),
       titles: [...doc.querySelectorAll('a')].map(element => element.getAttribute('title')),
       css: [...doc.querySelectorAll('style')].map(element => element.textContent).join('') +
@@ -447,9 +448,10 @@ test('D11: the iframe document is sanitized and starts with the content security
   }, srcdoc);
   expect(result.first).toBe('<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; ' +
     'style-src \'unsafe-inline\'; form-action \'none\'; base-uri \'none\'">');
-  expect(result.metas).toBe(2);
+  expect(result.metas).toBe(3);
   expect(result.forbidden).toBe(0);
   expect(result.handlers).toEqual([]);
+  expect(result.links).toEqual([['external-link', `${external}/link`, '_blank', 'noopener noreferrer']]);
   expect(result.sources).toEqual([]);
   expect(result.titles).toEqual([null, `${external}/link`]);
   expect(result.css).not.toMatch(/url\(|@import|external\.test|<\/style/i);

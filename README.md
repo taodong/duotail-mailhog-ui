@@ -74,6 +74,8 @@ To allow access from the same computer only, start Duotail with `HOST=127.0.0.1`
 
 Duotail has no login. Anyone who can reach its port can read and delete every message in MailHog. Run it only on a trusted development or test network. For access from elsewhere, put it behind a proxy that adds authentication and HTTPS.
 
+Web links in HTML emails open the real site in a new browser tab. Be careful with links in messages you don't trust.
+
 ## Running the tests
 
 The browser tests need Playwright's Chromium. `npm install` doesn't download it, so install it once:
